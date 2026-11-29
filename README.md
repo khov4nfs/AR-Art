@@ -85,6 +85,33 @@ configuration, preflight, automatic backup/deploy/smoke/rollback, and
 verification requirements. Existing production secrets, accounts and mounts
 are preserved. Run ./deploy/production.sh check before deployment.
 
+### Đóng gói source để release
+
+Chạy từ repo Git (cần Node.js và Git), sau khi commit các thay đổi:
+
+```bash
+npm run release:zip
+# Hoặc đóng gói một tag/commit cụ thể:
+npm run release:zip -- v1.0.0
+```
+
+Kết quả: `dist/releases/everievn-source-<commit12>.zip` và file
+`.zip.sha256` đi kèm. ZIP chứa snapshot source đã commit, lockfile,
+Dockerfile, script cài tài nguyên, public assets được quản lý trong Git
+và hướng dẫn deploy. Không chứa Git history, file chưa commit, node_modules,
+build output, model AI tải lại, uploads hay dữ liệu/secret runtime.
+Script từ chối các đường dẫn riêng tư đã bị commit nhầm; đây không phải
+công cụ quét toàn bộ nội dung tìm secrets. Kiểm tra checksum sau khi tải:
+
+```bash
+cd dist/releases
+sha256sum -c everievn-source-<commit12>.zip.sha256
+```
+
+Giải nén rồi dùng quy trình trong deploy/HANDOFF.md. Model AI được tải và
+kiểm tra khi build; giữ nguyên private deploy/.env và volumes trên server.
+Script chỉ tạo file local, không tạo tag hay publish GitHub Release.
+
 ### VPS deployment sequence
 
 1. Verify trusted SSH host key and access, then back up
