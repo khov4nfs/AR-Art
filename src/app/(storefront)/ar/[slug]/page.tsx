@@ -1,6 +1,8 @@
 import { notFound } from "next/navigation";
 
 import { buildArtworkOverlay } from "@/features/ar-experience/application/build-artwork-overlay";
+import { physicalReferenceUrls } from "@/features/ar-experience/domain/scanner-targets";
+import { UniversalArViewer } from "@/features/ar-experience/presentation/components/universal-ar-viewer";
 import { ArViewer } from "@/features/ar-experience/presentation/components/ar-viewer";
 import { createArtworkServices } from "@/features/artwork/infrastructure/local/artwork-services";
 
@@ -16,6 +18,15 @@ export default async function PublishedArPage({
   const artwork = await getPublishedArtwork.execute(slug);
 
   if (!artwork) notFound();
+
+  const referenceImageUrls = physicalReferenceUrls(artwork);
+  if (referenceImageUrls.length) {
+    return <UniversalArViewer backHref={`/art/${artwork.slug}`} artworks={[{
+      id: artwork.id, slug: artwork.slug, title: artwork.title, artistName: artwork.artistName,
+      ownerId: artwork.ownerId, targetImageUrl: artwork.targetImageUrl, referenceImageUrls,
+      overlay: buildArtworkOverlay(artwork),
+    }]} />;
+  }
 
   return (
     <ArViewer

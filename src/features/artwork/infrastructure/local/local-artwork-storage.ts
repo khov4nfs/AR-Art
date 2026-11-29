@@ -32,6 +32,7 @@ function artworkPaths(artwork: Artwork): string[] {
   return [
     artwork.targetImagePath,
     artwork.targetFilePath,
+    ...(artwork.arConfig.referenceImagePaths ?? []),
     ...(artwork.overlayPath ? [artwork.overlayPath] : []),
     ...(artwork.arConfig.layers ?? []).map(layer => layer.assetPath).filter((p): p is string => Boolean(p)),
   ];

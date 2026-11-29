@@ -1,6 +1,6 @@
 import { createArtworkServices } from "@/features/artwork/infrastructure/local/artwork-services";
 import { buildArtworkOverlay } from "@/features/ar-experience/application/build-artwork-overlay";
-import { selectScannerArtworks } from "@/features/ar-experience/domain/scanner-targets";
+import { physicalReferenceUrls, selectScannerArtworks } from "@/features/ar-experience/domain/scanner-targets";
 import { UniversalArViewer } from "@/features/ar-experience/presentation/components/universal-ar-viewer";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +16,7 @@ export default async function ArPage() {
     artistName: artwork.artistName,
     ownerId: artwork.ownerId,
     targetImageUrl: artwork.targetImageUrl,
+    referenceImageUrls: physicalReferenceUrls(artwork),
     overlay: buildArtworkOverlay(artwork),
   }));
 

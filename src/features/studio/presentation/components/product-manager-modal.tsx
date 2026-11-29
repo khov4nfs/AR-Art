@@ -21,6 +21,7 @@ import { Input } from "@/components/atoms/input";
 import { Label } from "@/components/atoms/label";
 import { Textarea } from "@/components/atoms/textarea";
 import { Modal } from "@/components/molecules/modal";
+import { PhysicalReferenceEditor } from "./physical-reference-editor";
 import type { PublishedArtwork } from "@/features/artwork/domain/artwork";
 import {
   studioProductSchema,
@@ -320,6 +321,8 @@ export function ProductManagerModal({
               </button>
             </div>
           </div>
+
+          <PhysicalReferenceEditor product={product} onSaved={onSaved} />
 
           {errors.root?.message ? (
             <p className="text-sm text-rose-200">{errors.root.message}</p>

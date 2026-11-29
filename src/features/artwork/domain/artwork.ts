@@ -36,6 +36,8 @@ export interface ArtworkSpatialLayerConfig {
 }
 
 export interface ArtworkArConfig {
+  /** Optional, aligned photographs of the physical artwork; primary target stays unchanged. */
+  referenceImagePaths?: string[];
   targetAspectRatio?: number;
   thresholdLow?: number;
   thresholdHigh?: number;

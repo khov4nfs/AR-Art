@@ -9,6 +9,7 @@ import { ArLanguageSwitcher } from "@/components/everie-ar/ar-language-switcher"
 import { useLanguage } from "@/context/LanguageContext";
 import { Button } from "@/components/atoms/button";
 import type { ArOverlay } from "@/features/ar-experience/domain/ar-experience";
+import { buildScannerReferences } from "@/features/ar-experience/domain/scanner-targets";
 import { useArExperience } from "@/features/ar-experience/presentation/hooks/use-ar-experience";
 import { compileMindTargetImages } from "@/features/artwork/presentation/lib/compile-mind-target";
 import { collectArtwork, getCurrentCollectionUser } from "@/features/collection/infrastructure/local/collection-repository";
@@ -20,12 +21,13 @@ type ScannerArtwork = {
   artistName: string;
   ownerId: string | null;
   targetImageUrl: string;
+  referenceImageUrls?: string[];
   overlay: ArOverlay;
 };
 
 type CollectionNote = "saved" | "sign-in" | "own" | "error" | null;
 
-export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) {
+export function UniversalArViewer({ artworks, backHref = "/" }: { artworks: ScannerArtwork[]; backHref?: string }) {
   const { t, language } = useLanguage();
   const containerRef = useRef<HTMLDivElement>(null);
   const savedRef = useRef(new Set<string>());
@@ -33,7 +35,8 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
   const collapseButtonRef = useRef<HTMLButtonElement>(null);
   const expandButtonRef = useRef<HTMLButtonElement>(null);
   const [attempt, setAttempt] = useState(0);
-  const [targetBundle, setTargetBundle] = useState<string | null>(null);
+  const [prepared, setPrepared] = useState<{ url: string; references: ReturnType<typeof buildScannerReferences<ScannerArtwork>> } | null>(null);
+  const targetBundle = prepared?.url ?? null;
   const [compileProgress, setCompileProgress] = useState(0);
   const [compileError, setCompileError] = useState<string | null>(null);
   const [matched, setMatched] = useState<ScannerArtwork | null>(null);
@@ -46,11 +49,21 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
     let active = true;
     let objectUrl: string | null = null;
 
-    void compileMindTargetImages(artworks.map((artwork) => artwork.targetImageUrl), (progress) => {
-      if (active) setCompileProgress(progress);
-    }).then((blob) => {
+    const primary = artworks.map((artwork) => ({ artwork, url: artwork.targetImageUrl }));
+    const references = buildScannerReferences(artworks);
+    const compile = async (targets: typeof references) => ({
+      references: targets,
+      blob: await compileMindTargetImages(targets.map((target) => target.url), (progress) => {
+        if (active) setCompileProgress(progress);
+      }),
+    });
+    // If an optional photo is unavailable, keep the original scan working.
+    void compile(references).catch((cause: unknown) => {
+      if (!active || references.length === primary.length) throw cause;
+      return compile(primary);
+    }).then(({ blob, references: compiled }) => {
       objectUrl = URL.createObjectURL(blob);
-      if (active) setTargetBundle(objectUrl);
+      if (active) setPrepared({ url: objectUrl, references: compiled });
       else URL.revokeObjectURL(objectUrl);
     }).catch((cause: unknown) => {
       if (active) setCompileError(cause instanceof Error ? cause.message : "Unable to prepare artwork targets.");
@@ -63,7 +76,7 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
   }, [artworks, attempt]);
 
   const onRecognized = useCallback((index: number) => {
-    const artwork = artworks[index];
+    const artwork = prepared?.references[index]?.artwork;
     if (!artwork) return;
 
     // Repeated recognitions of the same artwork should not reopen a dismissed sheet.
@@ -94,12 +107,12 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
       setCollectionNote("error");
       setCollectionError(cause instanceof Error ? cause.message : "Could not save the artwork to Collection.");
     });
-  }, [artworks]);
+  }, [prepared]);
 
   const config = useMemo(() => ({
     targetUrl: targetBundle ?? "",
-    targets: artworks.map((artwork, index) => ({ index, overlay: artwork.overlay })),
-  }), [artworks, targetBundle]);
+    targets: (prepared?.references ?? []).map(({ artwork }, index) => ({ index, overlay: artwork.overlay })),
+  }), [prepared, targetBundle]);
 
   const {
     status, error, cameraPermissionIssue, start, stop,
@@ -121,7 +134,7 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
   const retryPreparation = () => {
     setCompileProgress(0);
     setCompileError(null);
-    setTargetBundle(null);
+    setPrepared(null);
     setAttempt((value) => value + 1);
   };
 
@@ -131,7 +144,7 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,transparent_32%,rgba(0,0,0,0.45))]" />
 
       <div className="absolute inset-x-5 top-[max(1.25rem,env(safe-area-inset-top))] z-30 flex items-start justify-between gap-4 sm:inset-x-8">
-        <BackLink href="/" label={t("ar.nav.home")} className="rounded-[4px] bg-black/45 px-3 py-2 text-white/75 backdrop-blur-md hover:text-white" />
+        <BackLink href={backHref} label={t(backHref === "/" ? "ar.nav.home" : "ar.common.work")} className="rounded-[4px] bg-black/45 px-3 py-2 text-white/75 backdrop-blur-md hover:text-white" />
         <div className="flex flex-col items-end gap-2 sm:flex-row sm:items-center"><span className="rounded-[4px] bg-black/40 px-3 py-2 text-[0.64rem] uppercase tracking-[0.14em] text-white/70 backdrop-blur-md">
           {status === "scanning" ? t("ar.scanner.statusLooking") : status === "found" ? t("ar.scanner.statusFound") : "EVERIE AR"}
         </span><ArLanguageSwitcher /></div>
