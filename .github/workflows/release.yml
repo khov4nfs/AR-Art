@@ -1,0 +1,151 @@
+name: Release source ZIP
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/workflows/ci.yml"
+      - "scripts/release-source*"
+      - "package.json"
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (v1.2.3 or v1.2.3-rc.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: source-release-${{ github.event_name }}-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.prepare.outputs.commit }}
+      tag: ${{ steps.prepare.outputs.tag }}
+      filename: ${{ steps.prepare.outputs.filename }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve and validate release source
+        id: prepare
+        shell: bash
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          tag=""
+          if [[ "$EVENT_NAME" != pull_request ]]; then
+            if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+              [[ "$EVENT_REF" == refs/heads/main ]] || { echo "Select main when running a release manually." >&2; exit 1; }
+              tag="$REQUESTED_TAG"
+            else
+              tag="${EVENT_REF#refs/tags/}"
+            fi
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || { echo "Use a version tag such as v1.2.3 or v1.2.3-rc.1." >&2; exit 1; }
+            git merge-base --is-ancestor "$commit" refs/remotes/origin/main || { echo "Release commit must belong to main." >&2; exit 1; }
+            if git show-ref --verify --quiet "refs/tags/$tag"; then
+              [[ "$(git rev-parse "refs/tags/$tag^{commit}")" == "$commit" ]] || { echo "Tag already points to another commit." >&2; exit 1; }
+            fi
+          fi
+          printf 'commit=%s\ntag=%s\nfilename=everievn-source-%s.zip\n' "$commit" "$tag" "${commit:0:12}" >> "$GITHUB_OUTPUT"
+      - name: Test source packager
+        run: node --test scripts/release-source.test.mjs
+      - name: Package committed source
+        env:
+          SOURCE_COMMIT: ${{ steps.prepare.outputs.commit }}
+          ARCHIVE: ${{ steps.prepare.outputs.filename }}
+        run: |
+          set -euo pipefail
+          npm run release:zip -- "$SOURCE_COMMIT"
+          cd dist/releases
+          sha256sum -c "$ARCHIVE.sha256"
+          unzip -tq "$ARCHIVE"
+      - name: Upload verified source bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-source
+          path: dist/releases/everievn-source-*.zip*
+          if-no-files-found: error
+          retention-days: 7
+
+  quality:
+    if: github.event_name != 'pull_request'
+    needs: package
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: [package, quality]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.package.outputs.tag }}
+      SOURCE_COMMIT: ${{ needs.package.outputs.commit }}
+      ARCHIVE: ${{ needs.package.outputs.filename }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-source
+          path: release
+      - name: Verify downloaded bundle
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum -c "$ARCHIVE.sha256"
+          unzip -tq "$ARCHIVE"
+      - name: Create GitHub Release and attach ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Never replace existing releases/assets or move a version tag.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Choose a new tag; existing assets are untouched." >&2
+            exit 1
+          fi
+          # Token-created tags do not trigger another workflow.
+          if ! gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            gh api --method POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SOURCE_COMMIT" >/dev/null
+          fi
+          actual="$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)"
+          [[ "$actual" == "$SOURCE_COMMIT" ]] || { echo "Release tag commit mismatch." >&2; exit 1; }
+          flags=()
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease --latest=false); fi
+          gh release create "$TAG" "release/$ARCHIVE" "release/$ARCHIVE.sha256" \
+            --verify-tag --title "EVERIE $TAG" --generate-notes "${flags[@]}"
+      - name: Verify published release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --json tagName,isDraft,assets,url > /tmp/everie-release.json
+          jq -e --arg tag "$TAG" --arg zip "$ARCHIVE" \
+            --argjson size "$(stat -c%s "release/$ARCHIVE")" \
+            --argjson checksumSize "$(stat -c%s "release/$ARCHIVE.sha256")" \
+            '.tagName == $tag and .isDraft == false and
+             any(.assets[]; .name == $zip and .size == $size) and
+             any(.assets[]; .name == ($zip + ".sha256") and .size == $checksumSize)' \
+            /tmp/everie-release.json >/dev/null
+          printf '### Source release published\n\n%s\n\nAssets: %s and %s.sha256\n' \
+            "$(jq -r .url /tmp/everie-release.json)" "$ARCHIVE" "$ARCHIVE" >> "$GITHUB_STEP_SUMMARY"

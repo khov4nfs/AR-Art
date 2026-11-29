@@ -110,7 +110,28 @@ sha256sum -c everievn-source-<commit12>.zip.sha256
 
 Giải nén rồi dùng quy trình trong deploy/HANDOFF.md. Model AI được tải và
 kiểm tra khi build; giữ nguyên private deploy/.env và volumes trên server.
-Script chỉ tạo file local, không tạo tag hay publish GitHub Release.
+Script tạo ZIP local; workflow GitHub Actions **Release source ZIP** dùng
+chính script này để tự động publish GitHub Release và đính kèm ZIP + SHA-256.
+
+Sau khi workflow đã được merge vào `main`, vào GitHub → Actions →
+Release source ZIP → Run workflow, chọn branch `main` và nhập tag phiên bản
+(ví dụ `v1.2.3` hoặc `v1.2.3-rc.1`). Workflow tự tạo tag nếu chưa tồn tại.
+Hoặc push một version tag trỏ vào commit thuộc main:
+
+```bash
+git switch main
+git pull --ff-only
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+Workflow kiểm tra ZIP và checksum, chạy CI đầy đủ, sau đó mới tạo Release
+bằng GITHUB_TOKEN (job publish có contents:write). Tag prerelease được đánh
+dấu tương ứng. Không ghi đè tag hoặc Release cũ. Tải hai file từ mục
+Releases trên GitHub; kiểm tra checksum như trên. Pull request chỉ kiểm thử
+đóng gói và lưu Actions artifact, không publish Release. Nếu repository
+hoặc organization hạn chế quyền ghi/tag, publish sẽ báo lỗi; cần cho phép
+GITHUB_TOKEN tạo release/tag theo chính sách hiện hành.
 
 ### VPS deployment sequence
 
