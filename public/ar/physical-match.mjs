@@ -104,7 +104,8 @@ export function fitPhysicalPose(pairs, rect) {
   if (center.x < 0 || center.x > 1 || center.y < 0 || center.y > 1) return null;
   const score = best.reduce((sum, p) => sum + p.score, 0) / best.length;
   return { ...center, width: rect.w * scale, angle, score: score * Math.min(1, best.length / 16),
-    points: best.map(p => p.to) };
+    referenceRect: rect, points: best.map(p => p.to),
+    pairs: best.map(p => ({ from: { x: p.from.x, y: p.from.y }, to: p.to })) };
 }
 
 export function matchPhysicalReference(reference, frame) {

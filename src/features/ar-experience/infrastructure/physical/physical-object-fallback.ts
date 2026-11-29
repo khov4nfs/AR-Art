@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applySimilarity, fitSimilarity, solveRelativePose, type RayPair } from "@/features/ar-experience/domain/physical-pose";
 import type { ArExperienceCallbacks, ArOverlay } from "@/features/ar-experience/domain/ar-experience";
 import { ThreeArOverlayScene } from "@/features/ar-experience/infrastructure/three/three-ar-overlay-scene";
 
@@ -6,11 +7,11 @@ const SIDE = 224;
 const SEARCH_DELAY = 1200;
 const SCAN_INTERVAL = 650;
 const TRACK_INTERVAL = 100;
-const MAX_MATCH_AGE = 2500;
-const MAX_TRACK_AGE = 3500;
+const MAX_MATCH_AGE = 4000;
+const MAX_TRACK_AGE = 5500;
 type Point = { x: number; y: number };
 type Rect = Point & { w: number; h: number };
-type Pose = Point & { index: number; width: number; angle: number; score: number; points: Point[] };
+type Pose = Point & { index: number; width: number; angle: number; score: number; points: Point[]; pairs: RayPair[]; referenceRect: Rect };
 type Frame = { rgba: ArrayBuffer; rect: Rect; gray: Uint8Array; time: number };
 type Target = { index: number; overlay: ArOverlay; targetImageUrl?: string };
 type Reply = { id: number; ok: boolean; match?: Pose | null; error?: string };
@@ -35,8 +36,9 @@ function capture(canvas: HTMLCanvasElement, source: CanvasImageSource, width: nu
  * low-texture patches instead of freezing the animation at its last position. */
 function follow(before: Frame, after: Frame, pose: Pose): Pose | null {
   if (Math.abs(before.rect.w - after.rect.w) > 0.01 || Math.abs(before.rect.h - after.rect.h) > 0.01) return null;
-  const shifts: Array<{ dx: number; dy: number; point: Point }> = [];
-  for (const point of pose.points.slice(0, 24)) {
+  const shifts: Array<RayPair & { original: Point }> = [];
+  for (const pair of pose.pairs.slice(0, 24)) {
+    const point = pair.to;
     const x = Math.round(point.x * SIDE), y = Math.round(point.y * SIDE);
     if (x < 13 || y < 13 || x >= SIDE - 13 || y >= SIDE - 13) continue;
     const samples: number[] = [];
@@ -58,14 +60,34 @@ function follow(before: Frame, after: Frame, pose: Pose): Pose | null {
     }
     const second = scores.reduce((value, p) => Math.hypot(p.x - dx, p.y - dy) > 2 ? Math.min(value, p.error) : value, Infinity);
     if (best > 13 || second - best < 1.5) continue;
-    shifts.push({ dx, dy, point: { x: (x + dx) / SIDE, y: (y + dy) / SIDE } });
+    shifts.push({ from: point, to: { x: (x + dx) / SIDE, y: (y + dy) / SIDE }, original: pair.from });
   }
   if (shifts.length < 4) return null;
-  const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
-  const dx = median(shifts.map(p => p.dx)), dy = median(shifts.map(p => p.dy));
-  const consistent = shifts.filter(p => Math.hypot(p.dx - dx, p.dy - dy) <= 3);
+  // Unlike translation-only flow, preserve scale and roll while moving the phone.
+  // Robust pair hypotheses reject background motion and individual bad patches.
+  let consistent: typeof shifts = [];
+  for (let i = 0; i < shifts.length; i++) for (let j = i + 1; j < shifts.length; j++) {
+    const p = shifts[i], q = shifts[j];
+    if (Math.hypot(p.from.x - q.from.x, p.from.y - q.from.y) < 0.08) continue;
+    // A duplicated observation gives fitSimilarity the minimum sample size.
+    const hypothesis = fitSimilarity([p, q, p]);
+    if (!hypothesis) continue;
+    const scale = Math.hypot(hypothesis.a, hypothesis.b);
+    if (scale < 0.8 || scale > 1.25 || Math.abs(Math.atan2(hypothesis.b, hypothesis.a)) > 0.26) continue;
+    const inliers = shifts.filter(s => {
+      const predicted = applySimilarity(s.from, hypothesis);
+      return Math.hypot(predicted.x - s.to.x, predicted.y - s.to.y) <= 3 / SIDE;
+    });
+    if (inliers.length > consistent.length) consistent = inliers;
+  }
   if (consistent.length < 4 || consistent.length / shifts.length < 0.6) return null;
-  return { ...pose, x: pose.x + dx / SIDE, y: pose.y + dy / SIDE, points: consistent.map(p => p.point) };
+  const motion = fitSimilarity(consistent);
+  if (!motion) return null;
+  const scale = Math.hypot(motion.a, motion.b), roll = Math.atan2(motion.b, motion.a);
+  if (scale < 0.8 || scale > 1.25 || Math.abs(roll) > 0.26) return null;
+  const center = applySimilarity(pose, motion);
+  return { ...pose, ...center, width: pose.width * scale, angle: pose.angle + roll,
+    points: consistent.map(p => p.to), pairs: consistent.map(p => ({ from: p.original, to: p.to })) };
 }
 
 export class PhysicalObjectFallback {
@@ -294,14 +316,41 @@ export class PhysicalObjectFallback {
     if (x < -0.1 || x > 1.1 || y < -0.1 || y > 1.1 || width < 0.06 || width > 1.6) {
       active.group.visible = false; return;
     }
-    const depth = 2;
+    // Fit in normalized camera-ray space rather than a fixed-depth billboard.
+    // The source image width is one unit: relative depth changes as we approach.
     this.camera.updateMatrixWorld();
-    const local = new THREE.Vector3(x * 2 - 1, 1 - y * 2, 0).applyMatrix4(this.camera.projectionMatrixInverse);
-    if (!Number.isFinite(local.z) || Math.abs(local.z) < 1e-6) return;
-    local.multiplyScalar(-depth / local.z).applyMatrix4(this.camera.matrixWorld);
-    const scale = width * 2 * depth / this.camera.projectionMatrix.elements[0];
+    const ray = (point: Point) => {
+      const px = (video.left - canvas.left + (point.x - rect.x) / rect.w * video.width) / canvas.width;
+      const py = (video.top - canvas.top + (point.y - rect.y) / rect.h * video.height) / canvas.height;
+      const v = new THREE.Vector3(px * 2 - 1, 1 - py * 2, 0).applyMatrix4(this.camera.projectionMatrixInverse);
+      return { x: v.x / -v.z, y: -v.y / -v.z };
+    };
+    const reference = pose.referenceRect;
+    const centerX = reference.x + reference.w / 2;
+    const centerY = reference.y + reference.h / 2;
+    const solved = solveRelativePose(pose.pairs.map(pair => ({
+      from: { x: (pair.from.x - centerX) / reference.w, y: (pair.from.y - centerY) / reference.w },
+      to: ray(pair.to),
+    })));
+    if (!solved) { active.group.visible = false; return; }
+
+    // MindAR uses an arbitrary scene scale; choose a stable reference unit
+    // from the actual projection clipping range (not a fixed camera distance).
+    const projection = this.camera.projectionMatrix.elements;
+    const near = Math.abs(projection[14] / (projection[10] - 1));
+    const far = Math.abs(projection[14] / (projection[10] + 1));
+    const scale = Math.max(1, near * 12);
+    const [tx, ty, tz] = solved.translation;
+    if (!Number.isFinite(scale) || tz * scale <= near * 1.1 || (Number.isFinite(far) && tz * scale >= far * 0.95)) {
+      active.group.visible = false; return;
+    }
+    const local = new THREE.Vector3(tx * scale, -ty * scale, -tz * scale).applyMatrix4(this.camera.matrixWorld);
+    const [rx, ry, rz] = solved.right, [dx, dy, dz] = solved.down, [nx, ny, nz] = solved.normal;
+    const basis = new THREE.Matrix4().makeBasis(
+      new THREE.Vector3(rx, -ry, -rz), new THREE.Vector3(-dx, dy, dz), new THREE.Vector3(-nx, ny, nz),
+    );
     const rotation = this.camera.getWorldQuaternion(new THREE.Quaternion())
-      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -pose.angle));
+      .multiply(new THREE.Quaternion().setFromRotationMatrix(basis));
     if (!active.group.visible) {
       active.group.position.copy(local);
       active.group.quaternion.copy(rotation);
@@ -309,7 +358,7 @@ export class PhysicalObjectFallback {
     } else {
       active.group.position.lerp(local, 0.24);
       active.group.quaternion.slerp(rotation, 0.24);
-      active.group.scale.lerp(new THREE.Vector3(scale, scale, scale), 0.24);
+      active.group.scale.setScalar(scale);
     }
     active.group.visible = active.ready;
   }
