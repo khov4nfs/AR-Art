@@ -39,6 +39,10 @@ docs
 scripts/*
 !scripts/patch-mindar-three.mjs
 !scripts/postinstall.mjs
+!scripts/prepare-ar-assets.mjs
+
+# Download and verify public model resources inside the build, not from host state.
+public/ar/assets/
 
 # Docker files themselves (no need to copy into image)
 Dockerfile

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { ASSET_BASE, REQUIRED_FILES } from "../public/ar/physical-assets.mjs";
 
 // Run after npm run build while npm run start is serving port 3199.
 // Uses only anonymous requests and an isolated temporary fixture; no real users.
@@ -60,6 +61,17 @@ for (const [locale, homeText, scannerText, galleryText] of [
     }
     console.log("AR_LOCALE", locale, route, res.status);
   }
+}
+
+// Production build must serve the complete pinned runtime/model on this origin.
+const assetManifestResponse = await fetch(base + ASSET_BASE + "manifest.json");
+assert.equal(assetManifestResponse.status, 200);
+const assetManifest = await assetManifestResponse.json();
+for (const file of REQUIRED_FILES) {
+  const response = await fetch(base + ASSET_BASE + file, { method: "HEAD", headers: { "accept-encoding": "identity" } });
+  assert.equal(response.status, 200, file);
+  assert.equal(Number(response.headers.get("content-length")), assetManifest.files[file].size, file);
+  console.log("AR_ASSET", file, response.status);
 }
 
 const health = await request("/api/health");

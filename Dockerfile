@@ -61,8 +61,9 @@ ENV NODE_ENV=production
 # This caches the .next/cache directory across builds, but it also prevents
 # .next/cache/fetch-cache from being included in the final image, meaning
 # cached fetch responses from the build won't be available at runtime.
-RUN if [ -f package-lock.json ]; then \
-  npm run build; \
+RUN --mount=type=cache,target=/root/.cache/everie-ar \
+  if [ -f package-lock.json ]; then \
+  AR_ASSET_CACHE_DIR=/root/.cache/everie-ar npm run build; \
   elif [ -f yarn.lock ]; then \
   corepack enable yarn && yarn build; \
   elif [ -f pnpm-lock.yaml ]; then \

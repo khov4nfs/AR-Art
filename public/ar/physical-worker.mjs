@@ -2,18 +2,21 @@ import { normalizedPatches, foregroundPatches, choosePhysicalMatch } from "./phy
 
 // Pinned model and library. Inference runs in this worker on-device; no camera
 // pixels are passed to the model host or to EVERIE's server.
-const MODEL = "Xenova/dinov2-small";
-const REVISION = "a5406bdfce9ac07eb3dc08dd05cbea034f4648d8";
+import { ASSET_BASE, MODEL_ID } from "./physical-assets.mjs";
 const SIDE = 224;
 let runtime;
 const references = [];
 
 async function getRuntime() {
   runtime ??= (async () => {
-    const { AutoModel, Tensor, env } = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1");
-    env.allowLocalModels = false;
+    const base = new URL(ASSET_BASE, self.location.origin).href;
+    const { AutoModel, Tensor, env } = await import(base + "runtime/transformers.min.js");
+    env.allowLocalModels = true;
+    env.allowRemoteModels = false;
+    env.localModelPath = base + "models/";
     env.backends.onnx.wasm.numThreads = 1;
-    const model = await AutoModel.from_pretrained(MODEL, { revision: REVISION, device: "wasm", dtype: "q8" });
+    env.backends.onnx.wasm.wasmPaths = base + "runtime/";
+    const model = await AutoModel.from_pretrained(MODEL_ID, { local_files_only: true, device: "wasm", dtype: "q8" });
     return { model, Tensor };
   })();
   return runtime;

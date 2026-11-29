@@ -78,6 +78,8 @@ tags the previous image for rollback, builds/starts the integrated app,
 waits for health, and runs anonymous HTTP and public HTTPS smoke tests.
 It does NOT run docker down --volumes, prune, or overwrite CMS data.
 
+The build automatically prepares pinned physical AR model resources (Transformers.js, ONNX WASM and DINOv2 q8). npm postinstall and prebuild invoke `npm run ar:assets`; Docker explicitly runs the build lifecycle despite ignoring dependency install hooks. The builder needs outbound HTTPS to unpkg.com and huggingface.co (including their download redirects) on cache misses. Verified assets are cached by release and copied into the image, not into the private data/upload volumes. The browser uses only same-origin asset URLs. A failed integrity/download check aborts the build before replacing the running container; smoke checks asset availability and size after deployment.
+
 The /api/health endpoint returns 200 only if data and uploads are readable
 and writable, 503 otherwise. No account or filesystem content is exposed.
 
