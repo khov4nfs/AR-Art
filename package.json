@@ -2,17 +2,15 @@
   "name": "everievn",
   "version": "1.0.0",
   "private": true,
-  "description": "EVERIE \u2014 handmade ceramic flowers (Classic, Themed, Bespoke)",
+  "description": "EVERIE — handmade ceramic flowers (Classic, Themed, Bespoke)",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "postinstall": "node scripts/postinstall.mjs",
     "ar:assets": "node scripts/prepare-ar-assets.mjs",
-    "predev": "npm run ar:assets",
-    "prebuild": "npm run ar:assets",
-    "dev": "node scripts/patch-mindar-three.mjs && next dev",
-    "build": "node scripts/patch-mindar-three.mjs && next build",
+    "dev": "npm run ar:assets && node scripts/patch-mindar-three.mjs && next dev",
+    "build": "npm run ar:assets && node scripts/patch-mindar-three.mjs && next build",
     "start": "next start",
     "lint": "eslint",
     "format": "eslint --fix",
