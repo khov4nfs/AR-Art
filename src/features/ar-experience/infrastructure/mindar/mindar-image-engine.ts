@@ -6,6 +6,7 @@ import type {
   ArExperienceConfig,
 } from "@/features/ar-experience/domain/ar-experience";
 import { ThreeArOverlayScene } from "@/features/ar-experience/infrastructure/three/three-ar-overlay-scene";
+import { PhysicalObjectFallback } from "@/features/ar-experience/infrastructure/physical/physical-object-fallback";
 import { AnchorPoseSmoother } from "@/features/ar-experience/infrastructure/mindar/anchor-pose-smoother";
 
 type MindArAnchor = {
@@ -81,6 +82,7 @@ export class MindArImageEngine implements ArEngine {
   private overlayScenes = new Map<number, ThreeArOverlayScene>();
   private visibleTargets = new Set<number>();
   private poseSmoothers = new Map<number, AnchorPoseSmoother>();
+  private physicalFallback: PhysicalObjectFallback | null = null;
   private started = false;
   private cleanupViewportSync: (() => void) | null = null;
 
@@ -95,7 +97,7 @@ export class MindArImageEngine implements ArEngine {
       const mindArModule = getPreloadedMindArRuntime();
       const targets = "targets" in config
         ? config.targets
-        : [{ index: config.targetIndex, overlay: config.overlay }];
+        : [{ index: config.targetIndex, overlay: config.overlay, targetImageUrl: config.targetImageUrl }];
       if (!targets.length) throw new Error("No artwork targets are ready.");
 
       const runtime = new mindArModule.MindARThree({
@@ -166,6 +168,7 @@ export class MindArImageEngine implements ArEngine {
         anchor.onTargetFound = () => {
           if (this.runtime !== runtime) return;
           this.visibleTargets.add(target.index);
+          this.physicalFallback?.pause();
           smoother.reset();
           this.overlayScenes.get(target.index)?.setTargetVisible(true);
           if (this.started) ensureOverlay(target);
@@ -177,6 +180,7 @@ export class MindArImageEngine implements ArEngine {
           smoother.reset();
           this.overlayScenes.get(target.index)?.setTargetVisible(false);
           callbacks.onTargetLost(target.index);
+          if (this.visibleTargets.size === 0) this.physicalFallback?.resume();
         };
       }
 
@@ -219,6 +223,10 @@ export class MindArImageEngine implements ArEngine {
       }
 
       this.started = true;
+      if (targets.some(target => target.targetImageUrl)) {
+        this.physicalFallback = new PhysicalObjectFallback(cameraVideo, renderer.domElement, scene, camera, targets, callbacks);
+        if (!this.visibleTargets.size) this.physicalFallback.resume();
+      }
       const clock = new THREE.Clock();
       let lastElapsed = 0;
       renderer.setAnimationLoop(() => {
@@ -227,9 +235,10 @@ export class MindArImageEngine implements ArEngine {
         lastElapsed = elapsed;
         for (const smoother of this.poseSmoothers.values()) smoother.update(delta);
         for (const overlayScene of this.overlayScenes.values()) overlayScene.update(elapsed);
+        this.physicalFallback?.update(elapsed);
         renderer.render(scene, camera);
       });
-      callbacks.onScanning();
+      if (!this.visibleTargets.size) callbacks.onScanning();
 
       // Prepare the single-artwork layer immediately; in universal mode only
       // prepare the recognized artwork, keeping other videos/GLBs unloaded.
@@ -292,6 +301,8 @@ export class MindArImageEngine implements ArEngine {
 
   async stop() {
     this.cleanupViewportSync?.();
+    this.physicalFallback?.dispose();
+    this.physicalFallback = null;
     for (const overlayScene of this.overlayScenes.values()) overlayScene.dispose();
     this.overlayScenes.clear();
     this.visibleTargets.clear();

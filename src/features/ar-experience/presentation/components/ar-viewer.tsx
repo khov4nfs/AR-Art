@@ -44,9 +44,10 @@ export function ArViewer({
     () => ({
       targetUrl: config.targetUrl,
       targetIndex: config.targetIndex,
+      targetImageUrl: config.targetImageUrl,
       overlay: config.overlay,
     }),
-    [config.overlay, config.targetIndex, config.targetUrl],
+    [config.overlay, config.targetIndex, config.targetUrl, config.targetImageUrl],
   );
 
   const {
