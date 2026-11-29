@@ -73,7 +73,7 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
     setCollectionError(null);
     setCollectionNote(null);
 
-    // Only genuine MindAR targetFound events reach this callback.
+    // Both planar tracking and geometrically confirmed physical matches use the original artwork index.
     if (savedRef.current.has(artwork.id)) {
       setCollectionNote("saved");
       return;
@@ -98,7 +98,7 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
 
   const config = useMemo(() => ({
     targetUrl: targetBundle ?? "",
-    targets: artworks.map((artwork, index) => ({ index, overlay: artwork.overlay })),
+    targets: artworks.map((artwork, index) => ({ index, overlay: artwork.overlay, targetImageUrl: artwork.targetImageUrl })),
   }), [artworks, targetBundle]);
 
   const {

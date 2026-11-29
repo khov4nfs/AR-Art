@@ -23,6 +23,7 @@ export default async function PublishedArPage({
       config={{
         targetUrl: artwork.targetFileUrl,
         targetIndex: 0,
+        targetImageUrl: artwork.targetImageUrl,
         overlay: buildArtworkOverlay(artwork),
       }}
       artwork={{

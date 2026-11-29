@@ -85,6 +85,54 @@ configuration, preflight, automatic backup/deploy/smoke/rollback, and
 verification requirements. Existing production secrets, accounts and mounts
 are preserved. Run ./deploy/production.sh check before deployment.
 
+### Đóng gói source để release
+
+Chạy từ repo Git (cần Node.js và Git), sau khi commit các thay đổi:
+
+```bash
+npm run release:zip
+# Hoặc đóng gói một tag/commit cụ thể:
+npm run release:zip -- v1.0.0
+```
+
+Kết quả: `dist/releases/everievn-source-<commit12>.zip` và file
+`.zip.sha256` đi kèm. ZIP chứa snapshot source đã commit, lockfile,
+Dockerfile, script cài tài nguyên, public assets được quản lý trong Git
+và hướng dẫn deploy. Không chứa Git history, file chưa commit, node_modules,
+build output, model AI tải lại, uploads hay dữ liệu/secret runtime.
+Script từ chối các đường dẫn riêng tư đã bị commit nhầm; đây không phải
+công cụ quét toàn bộ nội dung tìm secrets. Kiểm tra checksum sau khi tải:
+
+```bash
+cd dist/releases
+sha256sum -c everievn-source-<commit12>.zip.sha256
+```
+
+Giải nén rồi dùng quy trình trong deploy/HANDOFF.md. Model AI được tải và
+kiểm tra khi build; giữ nguyên private deploy/.env và volumes trên server.
+Script tạo ZIP local; workflow GitHub Actions **Release source ZIP** dùng
+chính script này để tự động publish GitHub Release và đính kèm ZIP + SHA-256.
+
+Sau khi workflow đã được merge vào `main`, vào GitHub → Actions →
+Release source ZIP → Run workflow, chọn branch `main` và nhập tag phiên bản
+(ví dụ `v1.2.3` hoặc `v1.2.3-rc.1`). Workflow tự tạo tag nếu chưa tồn tại.
+Hoặc push một version tag trỏ vào commit thuộc main:
+
+```bash
+git switch main
+git pull --ff-only
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+Workflow kiểm tra ZIP và checksum, chạy CI đầy đủ, sau đó mới tạo Release
+bằng GITHUB_TOKEN (job publish có contents:write). Tag prerelease được đánh
+dấu tương ứng. Không ghi đè tag hoặc Release cũ. Tải hai file từ mục
+Releases trên GitHub; kiểm tra checksum như trên. Pull request chỉ kiểm thử
+đóng gói và lưu Actions artifact, không publish Release. Nếu repository
+hoặc organization hạn chế quyền ghi/tag, publish sẽ báo lỗi; cần cho phép
+GITHUB_TOKEN tạo release/tag theo chính sách hiện hành.
+
 ### VPS deployment sequence
 
 1. Verify trusted SSH host key and access, then back up

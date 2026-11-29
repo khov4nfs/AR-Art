@@ -1,5 +1,6 @@
 name: CI
 on:
+  workflow_call:
   pull_request:
   push:
     branches: [main]
@@ -16,6 +17,8 @@ jobs:
       - run: npm run test
       - run: npm run lint
       - run: npm run typecheck
+      - name: Package committed release source
+        run: npm run release:zip
       - run: npm run build
 
       - name: AR HTTP end-to-end smoke

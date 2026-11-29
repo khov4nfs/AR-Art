@@ -111,5 +111,16 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.warn("[postinstall] Non-fatal postinstall notice:", err);
+  console.warn("[postinstall] Non-fatal existing tool setup notice:", err);
+}).then(async () => {
+  // Run in a separate process so failure propagates to npm install.
+  try {
+    await run(process.execPath, [join(root, "scripts", "prepare-ar-assets.mjs")], { timeout: 1500000, maxBuffer: 1024 * 1024 }).then(({ stdout, stderr }) => {
+      if (stdout) process.stdout.write(stdout);
+      if (stderr) process.stderr.write(stderr);
+    });
+  } catch (error) {
+    console.error("[postinstall] Required AR asset setup failed:", error.stderr || error.message);
+    process.exitCode = 1;
+  }
 });

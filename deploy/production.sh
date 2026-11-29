@@ -98,6 +98,24 @@ smoke() {
       return 1
     fi
   done
+  # Legacy rollback images predate this asset contract. Only the explicit
+  # rollback path may omit the resource check, and only if the module is absent.
+  if [[ "${1:-}" != legacy-rollback ]] || docker exec "$CONTAINER" test -f /app/public/ar/physical-assets.mjs; then
+    docker exec "$CONTAINER" node --input-type=module -e '
+      import { ASSET_BASE, REQUIRED_FILES } from "file:///app/public/ar/physical-assets.mjs";
+      const origin="http://127.0.0.1:3000";
+      const res=await fetch(origin+ASSET_BASE+"manifest.json");
+      if(!res.ok) throw Error("AR asset manifest HTTP "+res.status);
+      const manifest=await res.json();
+      for(const file of REQUIRED_FILES){
+        const r=await fetch(origin+ASSET_BASE+file,{method:"HEAD",headers:{"accept-encoding":"identity"}});
+        if(!r.ok || Number(r.headers.get("content-length"))!==manifest.files[file]?.size) throw Error("AR asset missing or incomplete: "+file);
+      }
+      console.log("AR_ASSETS_OK");
+    ' || return 1
+  else
+    echo "Legacy rollback image: physical AR asset check not applicable."
+  fi
   echo "SMOKE_OK: public HTTPS, CMS, AR and anonymous auth checks passed."
 }
 
@@ -126,7 +144,7 @@ if [[ "$ACTION" == rollback ]]; then
   fi
   docker image inspect "$IMAGE" >/dev/null
   EVERIE_IMAGE="$IMAGE" "${COMPOSE[@]}" up -d --no-deps --force-recreate --wait --wait-timeout 180 web
-  smoke
+  smoke legacy-rollback
   echo "ROLLED_BACK_TO=$IMAGE (uploaded CMS/media were not changed by this command)"
   exit 0
 fi

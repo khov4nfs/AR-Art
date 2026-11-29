@@ -2,8 +2,11 @@ FROM node:24-alpine
 
 WORKDIR /app
 
-COPY package.json package-lock.json ./
-RUN npm install
+COPY package.json package-lock.json .npmrc ./
+COPY scripts/postinstall.mjs scripts/patch-mindar-three.mjs scripts/prepare-ar-assets.mjs ./scripts/
+COPY public/ar/physical-assets.mjs ./public/ar/physical-assets.mjs
+RUN npm ci --ignore-scripts --no-audit --no-fund
+# npm run dev prepares the assets in the mounted source tree explicitly.
 
 # Source files are mounted as a volume at runtime for hot reload
 

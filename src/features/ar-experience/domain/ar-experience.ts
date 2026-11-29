@@ -83,12 +83,13 @@ export type ArOverlay =
 export interface SingleArExperienceConfig {
   targetUrl: string;
   targetIndex: number;
+  targetImageUrl?: string;
   overlay: ArOverlay;
 }
 
 export interface MultiArExperienceConfig {
   targetUrl: string;
-  targets: Array<{ index: number; overlay: ArOverlay }>;
+  targets: Array<{ index: number; overlay: ArOverlay; targetImageUrl?: string }>;
 }
 
 export type ArExperienceConfig = SingleArExperienceConfig | MultiArExperienceConfig;

@@ -13,6 +13,8 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
     "scripts/**",
+    // Versioned, integrity-verified vendor runtime; not application source.
+    "public/ar/assets/**",
     // The original unpacked Everie source and staging build are read-only references.
     "everievn-main/**",
     ".npm-cache/**",
