@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { PhysicalDebug } from "./physical-debug";
+import { visibleVideoRect, scanWindows, projectScanPose, stationaryMatch } from "@/features/ar-experience/domain/scan-window";
 import { segmentForeground } from "@/features/artwork/presentation/lib/segment-foreground";
 import { applySimilarity, fitSimilarity, solveRelativePose, type RayPair } from "@/features/ar-experience/domain/physical-pose";
 import type { ArExperienceCallbacks, ArOverlay } from "@/features/ar-experience/domain/ar-experience";
@@ -19,15 +20,16 @@ type Target = { index: number; overlay: ArOverlay; targetImageUrl?: string };
 type Reply = { id: number; ok: boolean; match?: Pose | null; error?: string; diagnostics?: unknown; kind?: string; stage?: string };
 type Active = { index: number; group: THREE.Group; overlay: ThreeArOverlayScene; ready: boolean; announced: boolean };
 
-function capture(canvas: HTMLCanvasElement, source: CanvasImageSource, width: number, height: number): Frame {
+function capture(canvas: HTMLCanvasElement, source: CanvasImageSource, width: number, height: number, crop: Rect = { x: 0, y: 0, w: 1, h: 1 }): Frame {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx || !width || !height) throw new Error("Physical tracking frame unavailable");
-  const scale = SIDE / Math.max(width, height);
-  const w = width * scale, h = height * scale;
+  const sw = width * crop.w, sh = height * crop.h;
+  const scale = SIDE / Math.max(sw, sh);
+  const w = sw * scale, h = sh * scale;
   const x = (SIDE - w) / 2, y = (SIDE - h) / 2;
   ctx.fillStyle = "#808080";
   ctx.fillRect(0, 0, SIDE, SIDE);
-  ctx.drawImage(source, x, y, w, h);
+  ctx.drawImage(source, width * crop.x, height * crop.y, sw, sh, x, y, w, h);
   const rgba = ctx.getImageData(0, 0, SIDE, SIDE).data;
   const gray = new Uint8Array(SIDE * SIDE);
   for (let i = 0; i < gray.length; i++) gray[i] = Math.round(0.299 * rgba[4 * i] + 0.587 * rgba[4 * i + 1] + 0.114 * rgba[4 * i + 2]);
@@ -106,6 +108,7 @@ export class PhysicalObjectFallback {
   private resumeAt = Infinity;
   private nextScan = 0;
   private scanBusy = false;
+  private searchWindow = 0;
   private nextTrack = 0;
   private previous: Frame | null = null;
   private pose: Pose | null = null;
@@ -292,7 +295,13 @@ export class PhysicalObjectFallback {
       if (!this.enabled || this.epoch !== epoch || this.failed || this.disposed) return;
       const frame = this.frame();
       this.debug.set("state", "scanning");
-      const { match, diagnostics } = await this.send("scan", frame);
+      const visible = visibleVideoRect(this.video.getBoundingClientRect(), this.renderCanvas.getBoundingClientRect());
+      const windows = scanWindows(visible);
+      const crop = windows[this.searchWindow % windows.length];
+      const inferenceFrame = capture(this.canvas, this.video, this.video.videoWidth, this.video.videoHeight, crop);
+      this.debug.set("scan crop", { index: this.searchWindow % windows.length, ...crop });
+      const { match: localMatch, diagnostics } = await this.send("scan", inferenceFrame);
+      const match = localMatch ? projectScanPose(localMatch, crop, inferenceFrame.rect, frame.rect) : null;
       if (!this.enabled || this.epoch !== epoch || this.disposed || this.failed) return;
       const now = performance.now();
       this.debug.set("match", diagnostics);
@@ -300,6 +309,7 @@ export class PhysicalObjectFallback {
       if (!match || now - frame.time > MAX_MATCH_AGE) {
         this.debug.set("decision", match ? "stale inference" : "no match");
         this.candidate = null;
+        this.searchWindow++;
         return;
       }
       // Reconcile asynchronous inference with the live frame using patch flow.
@@ -311,7 +321,19 @@ export class PhysicalObjectFallback {
         if (!aligned) break;
         previous = next;
       }
-      if (!aligned) { this.debug.set("decision", "patch flow lost during inference"); this.candidate = null; return; }
+      if (!aligned) {
+        const latest = this.history.at(-1);
+        if (latest && latest.time >= frame.time && Math.abs(latest.rect.w - frame.rect.w) < .01 &&
+            Math.abs(latest.rect.h - frame.rect.h) < .01 && stationaryMatch(frame.gray, latest.gray, SIDE, match.points)) {
+          aligned = match;
+          previous = latest;
+          this.debug.set("alignment", "stationary textured match");
+        } else {
+          this.debug.set("decision", "patch flow lost during inference");
+          this.candidate = null;
+          return;
+        }
+      }
       if (this.active && this.active.index !== aligned.index) this.reset(true);
       const confirmed = this.active?.index === aligned.index ||
         (this.candidate?.index === aligned.index && now - this.candidateAt < MAX_TRACK_AGE &&
@@ -371,17 +393,17 @@ export class PhysicalObjectFallback {
         this.history.push(current);
         while (this.history.length && (now - this.history[0].time > MAX_MATCH_AGE || this.history.length > 32)) this.history.shift();
         if (this.pose && this.previous) {
-          const tracked = follow(this.previous, current, this.pose);
+          const tracked = follow(this.previous, current, this.pose) ??
+            (Math.abs(this.previous.rect.w - current.rect.w) < .01 && Math.abs(this.previous.rect.h - current.rect.h) < .01 &&
+             stationaryMatch(this.previous.gray, current.gray, SIDE, this.pose.points) ? this.pose : null);
           if (!tracked || now - this.confirmedAt > MAX_TRACK_AGE) {
             this.debug.set("decision", tracked ? "confirmation expired" : "tracking lost");
             this.reset(true);
           }
           else { this.pose = tracked; this.previous = current; }
         }
-        if (this.candidate && this.history.length > 1) {
-          const prior = this.history[this.history.length - 2];
-          this.candidate = follow(prior, current, this.candidate);
-        }
+        // Pending recognition is confirmed by a second independent inference.
+        // Do not discard it on ambiguous intermediate optical-flow patches.
       } catch (error) { this.fail(error); return; }
     }
     if (!this.scanBusy && now >= this.nextScan) void this.scan(this.epoch);
