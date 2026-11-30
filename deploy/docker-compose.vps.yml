@@ -8,6 +8,7 @@ services:
       dockerfile: Dockerfile
       args:
         NODE_VERSION: 24-slim
+        NEXT_PUBLIC_SITE_URL: ${SITE_URL:?Set SITE_URL in deploy/.env}
     image: ${EVERIE_IMAGE:-everievn-web:latest}
     container_name: ${EVERIE_CONTAINER_NAME:-everievn-web}
     restart: unless-stopped
@@ -18,6 +19,7 @@ services:
       NEXT_TELEMETRY_DISABLED: "1"
       PORT: "3000"
       HOSTNAME: 0.0.0.0
+      COOKIE_SECURE: "true"
       SESSION_SECRET: ${SESSION_SECRET:?Set the existing EVERIE SESSION_SECRET in deploy/.env}
       SITE_URL: ${SITE_URL:?Set SITE_URL in deploy/.env}
       NEXT_PUBLIC_SITE_URL: ${SITE_URL:?Set SITE_URL in deploy/.env}

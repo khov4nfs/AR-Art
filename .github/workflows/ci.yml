@@ -43,3 +43,22 @@ jobs:
           done
           npm run test:e2e
           npm run test:ar-model
+
+  production-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate production entrypoint
+        run: |
+          bash -n deploy/setup-server.sh
+          bash -n deploy/production.sh
+          bash deploy/setup-server.sh --help
+      - name: Build production image
+        run: |
+          docker build --target runner --build-arg NEXT_PUBLIC_SITE_URL=https://everievn.com -t everie-ci:web .
+          docker run --rm --entrypoint sh everie-ci:web -c 'node --version && ffmpeg -version && ffprobe -version && test -f /app/server.js && test -f /app/public/ar/physical-assets.mjs'
+      - name: Build isolated legacy preparation image
+        run: |
+          docker build --target foreground-preparer --build-arg NEXT_PUBLIC_SITE_URL=https://everievn.com -t everie-ci:foreground .
+          docker run --rm --network none --shm-size=256m everie-ci:foreground --check

@@ -208,3 +208,17 @@ The AR video conversion endpoint now checks both tools **before** uploading the
 original MOV/MP4/WebM; without them it responds with a server-unavailable error
 instead of incorrectly reporting that the video is unreadable. Source limits
 remain 240 MB and 60 seconds; the finished AR MP4 must be at most 6 MB.
+
+## Production EVERIE (everievn.com)
+
+Trên VPS production hiện có, từ source mới hoặc ZIP đã giải nén:
+
+```bash
+sudo bash deploy/setup-server.sh
+```
+
+Một lệnh cài công cụ host còn thiếu, build Docker với đầy đủ npm packages,
+FFmpeg và AI assets, chuẩn bị foreground cũ, backup, chạy web và smoke test
+HTTPS. Giữ nguyên production data, uploads, SESSION_SECRET và proxy.
+Xem [hướng dẫn bàn giao production](deploy/HANDOFF.md) về điều kiện cần có
+và rollback. Không dùng `setup:start` (local/demo) để thay thế deployment này.
