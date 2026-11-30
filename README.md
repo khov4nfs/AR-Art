@@ -25,6 +25,28 @@ data/                   # Dữ liệu lưu trữ JSON (cms-store.json)
 
 ## Hướng dẫn cài đặt và chạy dự án
 
+### Chạy trọn bộ local/demo bằng một lệnh
+
+Yêu cầu Node.js 22+, npm, Bash và kết nối Internet khi cache model chưa có.
+Từ thư mục repo (hoặc source ZIP đã giải nén):
+
+```bash
+COOKIE_SECURE=true HOSTNAME=127.0.0.1 PORT=3005 npm run setup:start
+```
+
+Lệnh cài dependencies từ lockfile, chạy postinstall trực tiếp (vì
+`.npmrc` tắt lifecycle hooks), kiểm tra FFmpeg/FFprobe và libx264,
+chuẩn bị tài nguyên AI, build và chạy Next.js production ở foreground.
+Mặc định bind 127.0.0.1:3005, secure cookie bật; Ctrl+C để dừng.
+Không ghi đè .env, session secret, CMS, AR registry hoặc uploads.
+Nếu dùng Cloudflare Tunnel, đặt SITE_URL đúng URL HTTPS public hiện tại
+(ví dụ truyền biến môi trường khi chạy); script không tự tạo tunnel hay
+thay đổi cấu hình domain production. Với demo HTTP thuần, chỉ đặt
+COOKIE_SECURE=false khi thực sự cần và hiểu giới hạn bảo mật.
+
+Chỉ cài đặt và build, không chạy server: `npm run setup:start -- --build-only`.
+Không dùng lệnh này thay cho `deploy/production.sh` trên VPS production.
+
 ### 1. Cài đặt dependencies
 ```bash
 npm install
