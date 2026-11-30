@@ -50,6 +50,15 @@ self.onmessage = async ({ data }) => {
       const background = {};
       if (!data.frame.alpha) throw new Error("Foreground mask required");
       const patches = maskedPatches(await features(data.frame), new Uint8Array(data.frame.alpha), SIDE, background);
+      // DINO patch embeddings include surrounding visual context. Keep an
+      // original-context descriptor at the same masked coordinates as well as
+      // the neutral-background descriptor. Never admit background-only patches.
+      if (data.frame.originalRgba) {
+        const contextual = await features({ ...data.frame, rgba: data.frame.originalRgba });
+        const byPosition = new Map(contextual.map(p => [p.x + ":" + p.y, p.vector]));
+        for (const patch of patches) patch.contextVector = byPosition.get(patch.x + ":" + patch.y);
+        background.contextPatches = patches.filter(p => p.contextVector).length;
+      }
       background.maskSource = "segmented-object";
       if (patches.length >= 8) references.push({ index: data.index, rect: data.frame.rect, patches });
       self.postMessage({ id: data.id, ok: true, diagnostics: { ...background, index: data.index, referencePatches: patches.length, accepted: patches.length >= 8, ms: Math.round(performance.now() - started) } });

@@ -145,7 +145,8 @@ export function matchPhysicalReference(reference, frame, stats = {}) {
   stats.pairs = 0;
   stats.inliers = 0;
   if (refs.length < MIN_INLIERS || frame.length < MIN_INLIERS) { stats.reason = "too_few_patches"; return null; }
-  const similarity = refs.map(r => frame.map(f => dot(r.vector, f.vector)));
+  const similarity = refs.map(r => frame.map(f => Math.max(dot(r.vector, f.vector),
+    r.contextVector ? dot(r.contextVector, f.vector) : -1)));
   const reverse = frame.map((_, j) => similarity.reduce((best, row, i) => row[j] > similarity[best][j] ? i : best, 0));
   for (let i = 0; i < refs.length; i++) {
     const row = similarity[i];

@@ -1,3 +1,5 @@
+import { hasObjectAlpha } from "@/features/artwork/domain/foreground-alpha";
+
 /** Generate a full-frame RGBA reference, preserving the original aspect
  * ratio and pixel coordinates. Used at upload and for legacy references. */
 export async function segmentForeground(source: Blob, signal?: AbortSignal): Promise<File> {
@@ -16,6 +18,9 @@ export async function segmentForeground(source: Blob, signal?: AbortSignal): Pro
     if (!ctx) throw new Error("Foreground canvas unavailable");
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
     const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    // A user-supplied transparent PNG/WebP already provides the mask.
+    // Preserve its actual alpha and original pixels, not a new SAM guess.
+    if (!hasObjectAlpha(frame.data)) {
     worker = new Worker("/ar/segment-foreground-worker.mjs", { type: "module" });
     const alpha = await new Promise<Uint8Array>((resolve, reject) => {
       const w = worker!;
@@ -38,6 +43,7 @@ export async function segmentForeground(source: Blob, signal?: AbortSignal): Pro
     if (alpha.length !== canvas.width * canvas.height) throw new Error("Invalid object mask dimensions");
     for (let i = 0; i < alpha.length; i++) frame.data[i * 4 + 3] = alpha[i];
     ctx.putImageData(frame, 0, 0);
+    }
     const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("Unable to export object mask")), "image/png"));
     if (blob.size > 6 * 1024 * 1024) throw new Error("Object reference exceeds 6 MB");
     return new File([blob], "foreground.png", { type: "image/png" });

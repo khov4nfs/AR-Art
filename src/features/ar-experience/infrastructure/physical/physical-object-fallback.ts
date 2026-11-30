@@ -14,7 +14,7 @@ const MAX_TRACK_AGE = 5500;
 type Point = { x: number; y: number };
 type Rect = Point & { w: number; h: number };
 type Pose = Point & { index: number; width: number; angle: number; score: number; points: Point[]; pairs: RayPair[]; referenceRect: Rect };
-type Frame = { rgba: ArrayBuffer; alpha?: ArrayBuffer; rect: Rect; gray: Uint8Array; time: number };
+type Frame = { rgba: ArrayBuffer; originalRgba?: ArrayBuffer; alpha?: ArrayBuffer; rect: Rect; gray: Uint8Array; time: number };
 type Target = { index: number; overlay: ArOverlay; targetImageUrl?: string };
 type Reply = { id: number; ok: boolean; match?: Pose | null; error?: string; diagnostics?: unknown; kind?: string; stage?: string };
 type Active = { index: number; group: THREE.Group; overlay: ThreeArOverlayScene; ready: boolean; announced: boolean };
@@ -186,7 +186,10 @@ export class PhysicalObjectFallback {
         reject(new Error("Physical recognition timed out"));
       }, kind === "reference" ? 90000 : 12000);
       this.pending = { id, resolve, reject, timeout };
-      worker.postMessage({ id, kind, index, frame: { rgba: frame.rgba, rect: frame.rect, alpha: frame.alpha } }, frame.alpha ? [frame.rgba, frame.alpha] : [frame.rgba]);
+      const transfer = [frame.rgba];
+      if (frame.alpha) transfer.push(frame.alpha);
+      if (frame.originalRgba) transfer.push(frame.originalRgba);
+      worker.postMessage({ id, kind, index, frame: { rgba: frame.rgba, rect: frame.rect, alpha: frame.alpha, originalRgba: frame.originalRgba } }, transfer);
     });
   }
 
@@ -211,20 +214,21 @@ export class PhysicalObjectFallback {
           const signal = this.segmentationAbort.signal;
           const maskUrl = new URL(target.targetImageUrl, window.location.origin);
           maskUrl.pathname = maskUrl.pathname.replace(/[^/]+$/, "foreground.png");
-          const response = await fetch(maskUrl, { signal });
+          const [response, original] = await Promise.all([fetch(maskUrl, { signal }), fetch(target.targetImageUrl, { signal })]);
+          if (!original.ok) throw new Error("Reference image unavailable");
+          const originalBlob = await original.blob();
           let blob: Blob;
           if (response.ok && response.headers.get("content-type")?.includes("image/png")) {
             blob = await response.blob();
           } else if (response.status === 404) {
             this.debug.set("state", "segmenting legacy reference " + target.index);
-            const original = await fetch(target.targetImageUrl, { signal });
-            if (!original.ok) throw new Error("Reference image unavailable");
-            blob = await segmentForeground(await original.blob(), signal);
+            blob = await segmentForeground(originalBlob, signal);
           } else {
             throw new Error("Foreground request failed: HTTP " + response.status);
           }
           if (this.disposed || this.failed) return;
           const url = URL.createObjectURL(blob);
+          const originalUrl = URL.createObjectURL(originalBlob);
           let frame: Frame;
           try {
             const image = new Image();
@@ -242,7 +246,15 @@ export class PhysicalObjectFallback {
             for (let i=0; i<alpha.length; i++) alpha[i] = rgba[i*4+3];
             frame = capture(this.canvas, image, image.naturalWidth, image.naturalHeight);
             frame.alpha = alpha.buffer;
-          } finally { URL.revokeObjectURL(url); }
+            const originalImage = new Image();
+            originalImage.src = originalUrl;
+            await originalImage.decode();
+            const originalFrame = capture(this.canvas, originalImage, originalImage.naturalWidth, originalImage.naturalHeight);
+            if (Math.abs(originalFrame.rect.w - frame.rect.w) > .005 || Math.abs(originalFrame.rect.h - frame.rect.h) > .005) {
+              throw new Error("Foreground and original reference dimensions do not align");
+            }
+            frame.originalRgba = originalFrame.rgba;
+          } finally { URL.revokeObjectURL(url); URL.revokeObjectURL(originalUrl); }
           if (this.disposed || this.failed) return;
           this.debug.set("state", "preparing isolated reference " + target.index);
           const reply = await this.send("reference", frame, target.index);

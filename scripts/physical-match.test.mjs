@@ -82,3 +82,12 @@ test("central segmentation rejects a full-scene mask and preserves object coordi
   assert.deepEqual(maskedPatches(points,alpha,side),[points[0]]);
   assert.throws(() => selectCentralMask(data.subarray(0,n),side,side), /No reliable/);
 });
+
+test("original-context descriptors can recover the same masked coordinates without adding background points", () => {
+  const patches = coords.map((p, i) => ({ ...p, vector: new Float32Array(13), contextVector: Float32Array.from({length:13}, (_, j) => i === j ? 1 : 0) }));
+  for (const p of patches) p.vector[12] = 1;
+  const frame = patches.map(p => ({ x:p.x*.8+.12, y:p.y*.8+.05, vector:p.contextVector }));
+  const match = choosePhysicalMatch([{ index:7, rect, patches }],frame);
+  assert.equal(match?.index,7);
+  assert.equal(match?.pairs.length,12);
+});

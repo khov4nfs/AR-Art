@@ -204,7 +204,11 @@ export function ArtworkCreateForm({
           return;
         }
         setSegmenting(true);
-        const isolated = await segmentForeground(image, abort.signal);
+        // extractImageTarget intentionally flattens alpha for MindAR; the
+        // physical reference must use the original transparent image instead.
+        const source = /\.(png|webp)$/i.test(trackingReference.name) ||
+          ["image/png", "image/webp"].includes(trackingReference.type) ? trackingReference : image;
+        const isolated = await segmentForeground(source, abort.signal);
         if (!active) return;
         setForeground(isolated);
         setSegmenting(false);
