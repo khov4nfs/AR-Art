@@ -10,7 +10,7 @@ const nextConfig: NextConfig = {
     },
   },
   output: "standalone",
-  // Files uploaded after the build are not served by `next start`; fall back
+  // Files uploaded after the build may not be in Next's static file index; fall back
   // to a route that reads them from public/uploads.
   async rewrites() {
     return {

@@ -97,4 +97,4 @@ if [[ "$COOKIE_SECURE" == true ]]; then
 fi
 export NODE_ENV=production
 # Exec keeps the server in the foreground; Ctrl+C stops the actual process.
-exec node node_modules/next/dist/bin/next start --hostname "$HOSTNAME" --port "$PORT"
+exec node scripts/start-standalone.mjs

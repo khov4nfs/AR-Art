@@ -45,6 +45,12 @@ thay đổi cấu hình domain production. Với demo HTTP thuần, chỉ đặt
 COOKIE_SECURE=false khi thực sự cần và hiểu giới hạn bảo mật.
 
 Chỉ cài đặt và build, không chạy server: `npm run setup:start -- --build-only`.
+Sau khi build xong, chạy lại không cần cài/build: `HOSTNAME=127.0.0.1 PORT=3005 npm start`.
+Launcher dùng `.next/standalone/server.js` thay vì `next start`, liên kết
+`data`, `public` và `.next/static` về thư mục gốc (không sao chép model hoặc
+uploads). Nếu phát hiện dữ liệu standalone khác với dữ liệu gốc, launcher
+báo lỗi và giữ nguyên cả hai để tránh mất dữ liệu. Docker production vẫn
+chạy `node server.js` trong image với các volume hiện có.
 Không dùng lệnh này thay cho `deploy/production.sh` trên VPS production.
 
 Nếu npm báo EALLOWSCRIPTS khi gọi qua npm run, chạy trực tiếp:

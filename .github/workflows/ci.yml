@@ -32,7 +32,7 @@ jobs:
           # Git excludes uploads; the image creates this directory at runtime.
           # Reproduce the directory locally without bundling private media.
           mkdir -p public/uploads
-          npm run start -- -p 3199 > /tmp/everie-e2e.log 2>&1 &
+          HOSTNAME=127.0.0.1 PORT=3199 node scripts/start-standalone.mjs > /tmp/everie-e2e.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in $(seq 1 40); do
