@@ -47,6 +47,15 @@ COOKIE_SECURE=false khi thực sự cần và hiểu giới hạn bảo mật.
 Chỉ cài đặt và build, không chạy server: `npm run setup:start -- --build-only`.
 Không dùng lệnh này thay cho `deploy/production.sh` trên VPS production.
 
+Nếu npm báo EALLOWSCRIPTS khi gọi qua npm run, chạy trực tiếp:
+```bash
+env -u npm_config_allow_scripts -u NPM_CONFIG_ALLOW_SCRIPTS \
+  COOKIE_SECURE=true HOSTNAME=127.0.0.1 PORT=3005 bash scripts/setup-and-start.sh
+```
+Script tự loại bỏ hai biến allow-scripts được kế thừa trong tiến trình con
+trước khi cài dependencies. Không sửa .npmrc của người dùng; npm ci vẫn
+chạy với --ignore-scripts để tránh native canvas và giữ chính sách an toàn.
+
 ### 1. Cài đặt dependencies
 ```bash
 npm install

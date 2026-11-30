@@ -49,6 +49,12 @@ mkdir -p data public/uploads/ar
 # Never source or overwrite .env files, databases, existing session secrets or uploads.
 # Next.js loads its existing .env files through its normal production lifecycle.
 
+# npm 11.17+/12 may forward a persistent allow-scripts setting as an
+# environment/CLI policy when this script is launched through npm run.
+# Project-scoped npm ci rejects that policy even with --ignore-scripts.
+# Remove only these inherited variables in this process, leaving all
+# .npmrc files, registries, credentials and install-script protections intact.
+unset npm_config_allow_scripts NPM_CONFIG_ALLOW_SCRIPTS
 log "Installing locked dependencies (including build dependencies)"
 npm ci --include=dev --ignore-scripts --no-audit --no-fund
 log "Running explicit postinstall (MindAR, FFmpeg, model assets)"

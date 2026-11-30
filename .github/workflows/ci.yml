@@ -22,7 +22,10 @@ jobs:
       - name: Verify all-in-one setup and production build
         run: |
           bash -n scripts/setup-and-start.sh
-          COOKIE_SECURE=true HOSTNAME=127.0.0.1 PORT=3005 npm run setup:start -- --build-only
+          # Reproduce npm's inherited allow-scripts environment from npm run.
+          # Direct bash guarantees both variables reach the actual setup script.
+          npm_config_allow_scripts=canvas NPM_CONFIG_ALLOW_SCRIPTS=canvas \
+            COOKIE_SECURE=true HOSTNAME=127.0.0.1 PORT=3005 bash scripts/setup-and-start.sh --build-only
 
       - name: AR HTTP end-to-end smoke
         run: |
