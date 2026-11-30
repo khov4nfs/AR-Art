@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Camera, CheckCircle2, ChevronDown, ChevronUp, LoaderCircle, RotateCcw, ScanLine, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { BackLink } from "@/components/atoms/back-link";
 import { ArLanguageSwitcher } from "@/components/everie-ar/ar-language-switcher";
@@ -24,6 +24,10 @@ type ScannerArtwork = {
   overlay: ArOverlay;
 };
 
+// Mode links deliberately reload the page to release the previous engine.
+const subscribeMode = () => () => {};
+const serverMode = () => null;
+
 type CollectionNote = "saved" | "sign-in" | "own" | "error" | null;
 
 export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) {
@@ -33,8 +37,7 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
   const activeArtworkRef = useRef<string | null>(null);
   const collapseButtonRef = useRef<HTMLButtonElement>(null);
   const expandButtonRef = useRef<HTMLButtonElement>(null);
-  const [mode, setMode] = useState<TrackingMode | null>(null);
-  useEffect(() => { setMode(browserTrackingMode()); }, []);
+  const mode = useSyncExternalStore<TrackingMode | null>(subscribeMode, browserTrackingMode, serverMode);
   const [attempt, setAttempt] = useState(0);
   const [targetBundle, setTargetBundle] = useState<string | null>(null);
   const [compileProgress, setCompileProgress] = useState(0);
