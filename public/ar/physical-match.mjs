@@ -26,24 +26,47 @@ export function normalizedPatches(data, dimensions, rect) {
   return patches;
 }
 
-// Reject patches resembling the border background. This is an automatic
-// foreground heuristic, not a segmentation model. No additional photo needed.
-export function foregroundPatches(patches, rect) {
+// Model multiple background appearances independently: a wall and a tabletop
+// can be very different. A single averaged border descriptor treats both as
+// foreground. Require several similar border samples to reject a patch; one
+// accidental border sample of the object must not erase the whole subject.
+export function foregroundPatches(patches, rect, diagnostics = {}) {
   const border = patches.filter(p => Math.min(
     (p.x - rect.x) / rect.w, (rect.x + rect.w - p.x) / rect.w,
     (p.y - rect.y) / rect.h, (rect.y + rect.h - p.y) / rect.h,
   ) < 0.13);
+  diagnostics.borderPatches = border.length;
   if (border.length < 4) return [];
-  const mean = new Float32Array(border[0].vector.length);
-  for (const p of border) for (let i = 0; i < mean.length; i++) mean[i] += p.vector[i];
-  const norm = Math.sqrt(dot(mean, mean));
-  if (norm < 1e-8) return [];
-  for (let i = 0; i < mean.length; i++) mean[i] /= norm;
-  return patches.filter(p => !border.includes(p))
-    .map(p => ({ ...p, contrast: 1 - dot(p.vector, mean) }))
-    .filter(p => p.contrast > 0.12)
-    .sort((a, b) => b.contrast - a.contrast)
-    .slice(0, 96);
+  const inner = patches.filter(p => !border.includes(p));
+  const ranked = inner.map(p => {
+    let first = -1, second = -1, third = -1;
+    for (const background of border) {
+      const s = dot(p.vector, background.vector);
+      if (s > first) { third = second; second = first; first = s; }
+      else if (s > second) { third = second; second = s; }
+      else if (s > third) third = s;
+    }
+    return { ...p, contrast: 1 - third };
+  }).filter(p => p.contrast > 0.12);
+  diagnostics.backgroundRejected = inner.length - ranked.length;
+  // Round-robin spatial cells, so a highly textured single region cannot use
+  // the entire descriptor budget. Preserve the original image coordinates.
+  const cells = Array.from({ length: 16 }, () => []);
+  for (const p of ranked.sort((a, b) => b.contrast - a.contrast)) {
+    const x = Math.min(3, Math.max(0, Math.floor((p.x - rect.x) / rect.w * 4)));
+    const y = Math.min(3, Math.max(0, Math.floor((p.y - rect.y) / rect.h * 4)));
+    cells[y * 4 + x].push(p);
+  }
+  const result = [];
+  for (let i = 0; result.length < 96; i++) {
+    let found = false;
+    for (const cell of cells) {
+      if (cell[i] && result.length < 96) { result.push(cell[i]); found = true; }
+    }
+    if (!found) break;
+  }
+  diagnostics.foregroundPatches = result.length;
+  return result;
 }
 
 function poseFromPair(p, q) {

@@ -42,3 +42,30 @@ test("debug reports the matching gate without changing recognition", () => {
   assert.equal(diagnostic.references[0].reason, "too_few_patches");
   assert.equal(diagnostic.references[0].referencePatches, 0);
 });
+
+test("separate wall and tabletop backgrounds are rejected without removing the foreground", () => {
+  const data = new Float32Array(257 * 3);
+  const full = { x: 0, y: 0, w: 1, h: 1 };
+  for (let i = 1; i < 257; i++) {
+    const col = (i - 1) % 16, row = Math.floor((i - 1) / 16);
+    const foreground = col >= 5 && col <= 10 && row >= 3 && row <= 12;
+    data[i * 3 + (foreground ? 2 : row >= 11 ? 1 : 0)] = 1;
+  }
+  const patches = normalizedPatches(data, [1, 257, 3], full);
+  const stats = {};
+  const result = foregroundPatches(patches, full, stats);
+  assert.equal(result.length, 60);
+  assert.ok(result.every(p => p.vector[2] === 1));
+  assert.ok(stats.backgroundRejected > 0);
+  assert.equal(stats.foregroundPatches, 60);
+});
+
+test("a single subject-like border patch does not erase the centered object", () => {
+  const full = { x: 0, y: 0, w: 1, h: 1 };
+  const data = new Float32Array(257 * 2);
+  for (let i = 1; i < 257; i++) {
+    const col = (i - 1) % 16, row = Math.floor((i - 1) / 16);
+    data[i * 2 + (i === 1 || (col >= 5 && col <= 10 && row >= 3 && row <= 12) ? 1 : 0)] = 1;
+  }
+  assert.equal(foregroundPatches(normalizedPatches(data, [1, 257, 2], full), full).length, 60);
+});

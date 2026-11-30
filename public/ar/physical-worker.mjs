@@ -46,9 +46,10 @@ self.onmessage = async ({ data }) => {
   const started = performance.now();
   try {
     if (data.kind === "reference") {
-      const patches = foregroundPatches(await features(data.frame), data.frame.rect);
+      const background = {};
+      const patches = foregroundPatches(await features(data.frame), data.frame.rect, background);
       if (patches.length >= 8) references.push({ index: data.index, rect: data.frame.rect, patches });
-      self.postMessage({ id: data.id, ok: true, diagnostics: { index: data.index, referencePatches: patches.length, accepted: patches.length >= 8, ms: Math.round(performance.now() - started) } });
+      self.postMessage({ id: data.id, ok: true, diagnostics: { ...background, index: data.index, referencePatches: patches.length, accepted: patches.length >= 8, ms: Math.round(performance.now() - started) } });
     } else if (data.kind === "scan") {
       const diagnostics = { reason: "no_references" };
       const match = references.length ? choosePhysicalMatch(references, await features(data.frame), diagnostics) : null;

@@ -99,6 +99,10 @@ export class MindArImageEngine implements ArEngine {
         ? config.targets
         : [{ index: config.targetIndex, overlay: config.overlay, targetImageUrl: config.targetImageUrl }];
       if (!targets.length) throw new Error("No artwork targets are ready.");
+      // Opt-in A/B diagnostic: leave the MindAR camera and projection running,
+      // but suppress planar recognition callbacks and overlays to isolate AI.
+      const params = new URLSearchParams(window.location.search);
+      const physicalOnly = params.get("debug") === "1" && params.get("tracking") === "physical";
 
       const runtime = new mindArModule.MindARThree({
         container,
@@ -166,7 +170,7 @@ export class MindArImageEngine implements ArEngine {
         const smoother = new AnchorPoseSmoother(anchor.group);
         this.poseSmoothers.set(target.index, smoother);
         anchor.onTargetFound = () => {
-          if (this.runtime !== runtime) return;
+          if (this.runtime !== runtime || physicalOnly) return;
           this.visibleTargets.add(target.index);
           this.physicalFallback?.pause();
           smoother.reset();
@@ -175,7 +179,7 @@ export class MindArImageEngine implements ArEngine {
           callbacks.onTargetFound(target.index);
         };
         anchor.onTargetLost = () => {
-          if (this.runtime !== runtime) return;
+          if (this.runtime !== runtime || physicalOnly) return;
           this.visibleTargets.delete(target.index);
           smoother.reset();
           this.overlayScenes.get(target.index)?.setTargetVisible(false);
@@ -242,7 +246,7 @@ export class MindArImageEngine implements ArEngine {
 
       // Prepare the single-artwork layer immediately; in universal mode only
       // prepare the recognized artwork, keeping other videos/GLBs unloaded.
-      if (!("targets" in config)) ensureOverlay(targets[0]!);
+      if (!physicalOnly && !("targets" in config)) ensureOverlay(targets[0]!);
       for (const target of targets) {
         if (this.visibleTargets.has(target.index)) ensureOverlay(target);
       }
