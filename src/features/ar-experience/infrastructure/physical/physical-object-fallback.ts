@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { PhysicalDebug } from "./physical-debug";
 import { recoveryState } from "@/features/ar-experience/domain/tracking-recovery";
-import { confirmsCandidate, retryCandidate } from "@/features/ar-experience/domain/recognition-confirmation";
+import { confirmsCandidate, retryCandidate, retryTrackedCrop } from "@/features/ar-experience/domain/recognition-confirmation";
 import { visibleVideoRect, scanWindows, projectScanPose, stationaryMatch } from "@/features/ar-experience/domain/scan-window";
 import { cachedLegacyForeground } from "@/features/artwork/presentation/lib/legacy-foreground-cache";
 import { applySimilarity, fitSimilarity, solveRelativePose, type RayPair } from "@/features/ar-experience/domain/physical-pose";
@@ -111,6 +111,7 @@ export class PhysicalObjectFallback {
   private nextScan = 0;
   private scanBusy = false;
   private searchWindow = 0;
+  private trackedCropMisses = 0;
   private nextTrack = 0;
   private previous: Frame | null = null;
   private pose: Pose | null = null;
@@ -160,6 +161,7 @@ export class PhysicalObjectFallback {
     this.clearCandidate();
     this.previous = null;
     this.lastGoodPoseAt = 0;
+    this.trackedCropMisses = 0;
     this.poseHidden = false;
     this.history.length = 0;
     if (active) {
@@ -355,6 +357,13 @@ export class PhysicalObjectFallback {
         }
         this.debug.set("decision", match ? "stale inference" : "no match");
         this.clearCandidate();
+        if (!match && this.active && this.pose &&
+            retryTrackedCrop(now - this.lastGoodPoseAt, this.trackedCropMisses, this.poseHidden, reason)) {
+          this.trackedCropMisses++;
+          this.debug.set("decision", "active crop retry / " + reason);
+          return;
+        }
+        this.trackedCropMisses = 0;
         this.searchWindow++;
         return;
       }
@@ -407,6 +416,7 @@ export class PhysicalObjectFallback {
       this.clearCandidate();
       this.debug.set("decision", "confirmed " + aligned.index);
       this.confirmedAt = now;
+      this.trackedCropMisses = 0;
       this.lastGoodPoseAt = now;
       this.poseHidden = false;
       this.pose = aligned;
@@ -417,7 +427,7 @@ export class PhysicalObjectFallback {
     } finally {
       this.scanBusy = false;
       // No additional inference worker; accelerate only the second confirmation.
-      this.nextScan = performance.now() + (this.candidate ? 250 : SCAN_INTERVAL);
+      this.nextScan = performance.now() + (this.candidate || this.trackedCropMisses || (this.active && this.poseHidden) ? 250 : SCAN_INTERVAL);
     }
   }
 
@@ -464,6 +474,7 @@ export class PhysicalObjectFallback {
             Math.abs(this.previous.rect.h - current.rect.h) < .01 &&
             stationaryMatch(this.previous.gray, current.gray, SIDE, this.pose.points);
           const tracked = stationary ? this.pose : follow(this.previous, current, this.pose);
+          this.debug.set("tracking", { local: stationary ? "stationary" : tracked ? "flow" : "lost", neuralAgeMs: Math.round(now - this.confirmedAt), points: tracked?.points.length ?? 0 });
           if (tracked && now - this.confirmedAt <= MAX_TRACK_AGE) {
             this.pose = tracked;
             // Keep the stationary anchor pixels, preventing cumulative drift.

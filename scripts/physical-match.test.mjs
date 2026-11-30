@@ -107,3 +107,21 @@ test("single matcher accepts a full-photo match only with consistent foreground 
   assert.equal(choosePhysicalMatch([{...reference,scenePatches:noObject}],frame),null);
   assert.equal(choosePhysicalMatch([reference,{...reference,index:4}],frame),null);
 });
+
+
+test("narrow masked product uses its own coverage while preserving the original overlay pose", () => {
+  const full={x:0,y:0,w:1,h:1};
+  const points=Array.from({length:12},(_,i)=>({x:.4375+(i%3)/16,y:.25+Math.floor(i/3)/8}));
+  const matches=points.map(from=>({from,to:{x:from.x*.8+.1,y:from.y*.8+.1},score:.9}));
+  assert.equal(fitPhysicalPose(matches,full),null);
+  const stats={};
+  const pose=fitPhysicalPose(matches,full,stats,points);
+  assert.ok(pose);
+  assert.ok(Math.abs(pose.width-.8)<1e-6);
+  assert.ok(Math.abs(pose.x-.5)<1e-6);
+  assert.deepEqual(pose.referenceRect,full);
+  assert.equal(fitPhysicalPose(matches,full,{},[...points,{x:.01,y:.1},{x:.99,y:.9}]),null);
+  assert.equal(fitPhysicalPose(matches.slice(0,7),full,{},points),null);
+  const line=Array.from({length:12},(_,i)=>({x:.4+i*.012,y:.2+i*.04}));
+  assert.equal(fitPhysicalPose(line.map(from=>({from,to:from,score:.9})),full,{},line),null);
+});

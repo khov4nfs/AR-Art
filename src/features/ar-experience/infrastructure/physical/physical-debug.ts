@@ -31,7 +31,12 @@ export class PhysicalDebug {
   set(key: string, value: unknown) {
     if (!this.output) return;
     this.entries[key] = typeof value === "string" ? value : JSON.stringify(value) ?? "-";
-    this.output.textContent = Object.entries(this.entries).map(([k,v]) => k + ": " + v).join("\n");
+    // Show decisions and overlay state before verbose per-reference JSON.
+    // On a phone the diagnostic panel is shorter than the match payload.
+    const priority = ["state", "startup", "previous interrupted startup", "decision", "tracking", "overlay", "pose", "frame age ms", "worker", "scan crop", "error"];
+    const rank = (key: string) => { const i = priority.indexOf(key); return i < 0 ? priority.length : i; };
+    const output = Object.entries(this.entries).sort(([a],[b])=>rank(a)-rank(b)).map(([k,v]) => k + ": " + v).join("\n");
+    if (this.output.textContent !== output) this.output.textContent = output;
   }
 
   startup(phase: string) {

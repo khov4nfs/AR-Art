@@ -101,7 +101,19 @@ function refine(points) {
   return { a, b, tx: t.x - a * f.x + b * f.y, ty: t.y - b * f.x - a * f.y };
 }
 
-export function fitPhysicalPose(pairs, rect, stats = {}) {
+// Coverage must be measured against the available foreground features, not
+// the photograph's empty margins. Preserve a two-grid-step spatial floor
+// and the original reference rectangle for the AR pose and overlay.
+function foregroundCoverage(patches, rect) {
+  if (!patches || patches.length < MIN_INLIERS) return rect;
+  const xs = patches.map(p => p.x), ys = patches.map(p => p.y);
+  return {
+    w: Math.min(rect.w, Math.max(0, Math.max(...xs) - Math.min(...xs)) + 1 / GRID),
+    h: Math.min(rect.h, Math.max(0, Math.max(...ys) - Math.min(...ys)) + 1 / GRID),
+  };
+}
+
+export function fitPhysicalPose(pairs, rect, stats = {}, foreground) {
   stats.pairs = pairs.length;
   const reject = reason => { stats.reason = reason; return null; };
   if (pairs.length < MIN_INLIERS) return reject("too_few_pairs");
@@ -120,9 +132,27 @@ export function fitPhysicalPose(pairs, rect, stats = {}) {
   stats.inliers = best.length;
   if (best.length < MIN_INLIERS || best.length / pairs.length < 0.55) return reject("refined_consensus");
   const xs = best.map(p => p.from.x), ys = best.map(p => p.from.y);
-  // Reject a single isolated patch or a thin horizontal strip.
-  if (Math.max(...xs) - Math.min(...xs) < rect.w * 0.20 ||
-      Math.max(...ys) - Math.min(...ys) < rect.h * 0.28) return reject("coverage");
+  // Reject a single isolated patch or a thin horizontal strip. Only use
+  // foreground-relative coverage for masked object correspondences.
+  const coverage = foregroundCoverage(foreground, rect);
+  const minW = Math.min(rect.w * .20, Math.max(2 / GRID - 1e-6, coverage.w * .20));
+  const minH = Math.min(rect.h * .28, Math.max(2 / GRID - 1e-6, coverage.h * .28));
+  const spanW = Math.max(...xs) - Math.min(...xs);
+  const spanH = Math.max(...ys) - Math.min(...ys);
+  stats.coverage = { spanW, spanH, minW, minH };
+  if (spanW < minW || spanH < minH) return reject("coverage");
+  // If relaxing the image-relative requirement, insist on actual 2D
+  // support instead of accepting a line of repeated label features.
+  if (foreground && (spanW < rect.w * .20 || spanH < rect.h * .28)) {
+    const mx = xs.reduce((s,x)=>s+x,0)/xs.length;
+    const my = ys.reduce((s,y)=>s+y,0)/ys.length;
+    let xx=0, yy=0, xy=0;
+    for (const p of best) {
+      const x=(p.from.x-mx)/spanW, y=(p.from.y-my)/spanH;
+      xx+=x*x; yy+=y*y; xy+=x*y;
+    }
+    if (xx*yy-xy*xy < .05*xx*yy) return reject("foreground_collinear");
+  }
   const scale = Math.hypot(model.a, model.b);
   const angle = Math.atan2(model.b, model.a);
   if (scale < 0.35 || scale > 2.6 || Math.abs(angle) > Math.PI / 3) return reject("scale_or_roll");
@@ -157,7 +187,7 @@ export function matchPhysicalReference(reference, frame, stats = {}, scene = fal
     pairs.push({ from: refs[i], to: { x: frame[j].x, y: frame[j].y }, score: row[j] });
   }
   stats.bestCosine = Math.max(...similarity.map(row => Math.max(...row)));
-  if (!scene) return fitPhysicalPose(pairs, reference.rect, stats);
+  if (!scene) return fitPhysicalPose(pairs, reference.rect, stats, reference.patches);
   // Full-image context is only a second matching strategy, never an
   // independent background target. Bound geometry work and require an
   // internally consistent set of object points even on a printed image.
@@ -168,7 +198,7 @@ export function matchPhysicalReference(reference, frame, stats = {}, scene = fal
   const accepted = new Set(scenePose.pairs.map(p => p.from.x + ":" + p.from.y));
   const objectPairs = ranked.filter(p => p.from.foreground && accepted.has(p.from.x + ":" + p.from.y));
   stats.objectInliers = objectPairs.length;
-  const foregroundPose = fitPhysicalPose(objectPairs, reference.rect, {});
+  const foregroundPose = fitPhysicalPose(objectPairs, reference.rect, {}, refs.filter(p => p.foreground));
   if (!foregroundPose) { stats.reason = "scene_without_object_support"; return null; }
   stats.reason = "photo_with_object_support";
   return foregroundPose;
