@@ -25,7 +25,7 @@ export function localizedArFormError(
   fallback: string,
 ): string | undefined {
   if (!message) return undefined;
-  const workflow = /^AR workflow \[(ar\.create\.workflow[A-Za-z]+)\]: (.*)$/s.exec(message);
+  const workflow = /^AR workflow \[(ar\.create\.workflow[A-Za-z]+)\]: ([\s\S]*)$/.exec(message);
   if (workflow) {
     const detail = workflow[2];
     const known: Record<string, string> = {

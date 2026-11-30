@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { getSessionUser } from "@/lib/adminSession";
-import { isTrustedEverieOrigin } from "@/features/auth/domain/everie-request-origin";
+import { isRequestOriginTrusted } from "@/features/auth/domain/everie-request-origin";
 
 /**
  * One identity for both EVERIE commerce and AR. The signed everie_session
@@ -8,8 +8,7 @@ import { isTrustedEverieOrigin } from "@/features/auth/domain/everie-request-ori
  */
 export async function getRequestUser(request: Request) {
   if (request.method !== "GET" && request.method !== "HEAD") {
-    const siteUrl = process.env.SITE_URL || process.env.NEXT_PUBLIC_SITE_URL || new URL(request.url).origin;
-    if (!isTrustedEverieOrigin(request.headers.get("origin"), siteUrl)) return null;
+    if (!isRequestOriginTrusted(request)) return null;
   }
 
   const nextRequest = request instanceof NextRequest ? request : new NextRequest(request.url, { headers: request.headers });

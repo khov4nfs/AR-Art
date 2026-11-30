@@ -119,14 +119,24 @@ export default function AdminMediaPage() {
                 className="bg-[#141417] border border-stone-800 rounded-xl overflow-hidden group hover:border-[#C5A880]/50 transition-all flex flex-col"
               >
                 <div className="relative aspect-square bg-[#0E0E10]">
-                  <Image
-                    src={asset.fileUrl}
-                    alt={asset.fileName}
-                    fill
-                    className="object-cover group-hover:scale-105 transition-transform"
-                    sizes="200px"
-                    unoptimized
-                  />
+                  {/\.(mov|mp4|webm)$/i.test(asset.fileUrl) ? (
+                    <video
+                      src={asset.fileUrl}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    />
+                  ) : (
+                    <Image
+                      src={asset.fileUrl}
+                      alt={asset.fileName}
+                      fill
+                      className="object-cover group-hover:scale-105 transition-transform"
+                      sizes="200px"
+                      unoptimized
+                    />
+                  )}
                 </div>
                 <div className="p-3 space-y-2 flex-1 flex flex-col justify-between text-xs">
                   <div>

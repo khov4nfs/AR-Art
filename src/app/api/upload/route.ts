@@ -34,10 +34,16 @@ async function handleGlb(req: NextRequest, file: File) {
   });
 }
 
-/** Admin-only video upload for MOV, MP4, WebM. */
+/** Video upload for MOV, MP4, WebM (admin saves to media library, non-admin saves to bespoke). */
 async function handleVideo(req: NextRequest, file: File) {
-  const gate = await requireAdmin(req);
-  if (isAuthError(gate)) return gate;
+  const admin = await getAdminUser(req);
+  if (!admin) {
+    const wait = rateLimit(`upload-video:${clientIp(req.headers)}`, 10, 60 * 60 * 1000);
+    if (wait) {
+      return NextResponse.json({ success: false, error: "Tải lên quá nhiều, thử lại sau." }, { status: 429 });
+    }
+  }
+
   if (file.size > VIDEO_MAX_BYTES) {
     return NextResponse.json({ success: false, error: "Video tối đa 100MB" }, { status: 400 });
   }
@@ -48,13 +54,22 @@ async function handleVideo(req: NextRequest, file: File) {
     ? sniffed
     : (file.name.toLowerCase().endsWith(".mov") ? "mov" : (file.name.toLowerCase().endsWith(".webm") ? "webm" : "mp4"));
 
-  const dir = path.join(process.cwd(), "public", "uploads", "videos");
+  const subDir = admin ? "videos" : path.join("videos", "bespoke");
+  const dir = path.join(process.cwd(), "public", "uploads", subDir);
   await mkdir(dir, { recursive: true });
   const base = file.name.toLowerCase().replace(/\.[a-z0-9]+$/, "").replace(/[^a-z0-9]+/g, "-").slice(0, 60);
   const name = `${Date.now()}-${base || "video"}.${ext}`;
   await writeFile(path.join(dir, name), buffer);
 
-  const fileUrl = `/uploads/videos/${name}`;
+  const fileUrl = `/uploads/${subDir.replace(/\\/g, "/")}/${name}`;
+
+  if (!admin) {
+    return NextResponse.json({
+      success: true,
+      data: { id: `vid-${Date.now()}`, fileName: file.name, fileUrl, fileSize: file.size },
+    });
+  }
+
   const now = new Date();
   const uploadedAt = formatNowStamp(now).slice(0, 10);
 
