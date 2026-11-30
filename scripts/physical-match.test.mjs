@@ -69,3 +69,16 @@ test("a single subject-like border patch does not erase the centered object", ()
   }
   assert.equal(foregroundPatches(normalizedPatches(data, [1, 257, 2], full), full).length, 60);
 });
+
+import { selectCentralMask, maskedPatches } from "../public/ar/foreground-mask.mjs";
+test("central segmentation rejects a full-scene mask and preserves object coordinates", () => {
+  const side = 224, n = side * side;
+  const data = new Int8Array(n * 2).fill(1, 0, n);
+  for (let y=60;y<190;y++) for(let x=75;x<145;x++) data[n+y*side+x]=1;
+  const alpha = selectCentralMask(data, side, side, [.99,.8]);
+  assert.equal(alpha[0],0);
+  assert.equal(alpha[120*side+100],255);
+  const points = [{x:.5,y:.5},{x:.1,y:.1},{x:.5,y:.95}];
+  assert.deepEqual(maskedPatches(points,alpha,side),[points[0]]);
+  assert.throws(() => selectCentralMask(data.subarray(0,n),side,side), /No reliable/);
+});

@@ -1,5 +1,5 @@
 export const AR_MEDIA_ID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
-const FILE_PATTERN = /^(target\.(jpg|jpeg|png|webp|heic|heif|mind)|overlay\.(mp4|webm|mov)|layers\/[0-9]{2}-[a-f0-9]{8}\.(jpg|jpeg|png|webp|heic|heif|mp4|webm|mov|glb))$/i;
+const FILE_PATTERN = /^(target\.(jpg|jpeg|png|webp|heic|heif|mind)|foreground\.png|overlay\.(mp4|webm|mov)|layers\/[0-9]{2}-[a-f0-9]{8}\.(jpg|jpeg|png|webp|heic|heif|mp4|webm|mov|glb))$/i;
 
 export function validArMediaPath(value: string): boolean {
   if (typeof value !== "string" || value.length > 160 || value.includes("\\") ||

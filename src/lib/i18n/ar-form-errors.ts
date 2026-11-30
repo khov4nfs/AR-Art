@@ -25,6 +25,7 @@ export function localizedArFormError(
   fallback: string,
 ): string | undefined {
   if (!message) return undefined;
+  if (language === "vi" && /segmentation|central object mask|foreground canvas/i.test(message)) return "Chưa tách được vật thể khỏi nền. Hãy thử lại với vật thể rõ và nằm giữa ảnh. (" + message + ")";
   const workflow = /^AR workflow \[(ar\.create\.workflow[A-Za-z]+)\]: ([\s\S]*)$/.exec(message);
   if (workflow) {
     const detail = workflow[2];

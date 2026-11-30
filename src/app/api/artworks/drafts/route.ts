@@ -187,6 +187,7 @@ export async function POST(request: Request) {
       description,
       targetImageExtension: targetImageExtension as "jpg" | "jpeg" | "png" | "webp" | "heic" | "heif",
       targetImageHash,
+      hasForeground: body.hasForeground === true,
       targetAspectRatio,
       arMode,
       ...(arMode !== "spatial_layers"

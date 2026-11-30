@@ -33,6 +33,7 @@ import {
 import { isPackedAlphaVideoName, validateOriginalVideo, videoNeedsConversion } from "@/features/artwork/domain/original-video";
 import { convertVideoForAr } from "@/features/artwork/presentation/lib/convert-video-for-ar";
 import { ArCompositionPreview } from "@/features/artwork/presentation/components/ar-composition-preview";
+import { segmentForeground } from "@/features/artwork/presentation/lib/segment-foreground";
 import { compileMindTarget } from "@/features/artwork/presentation/lib/compile-mind-target";
 import { extractImageTarget } from "@/features/artwork/presentation/lib/extract-image-target";
 import { computeBrowserFileSha256, validateTargetImageUniqueness } from "@/features/artwork/presentation/lib/image-hash";
@@ -114,10 +115,19 @@ export function ArtworkCreateForm({
   const { t, language } = useLanguage();
   const [workflow, dispatch] = useReducer(workflowReducer, initialWorkflowState);
   // Keep the exact compiled target and draft within this form after a failed upload.
-  const pendingUpload = useRef<{ values: ArtworkCreateFormValues; session: ArtworkUploadSession; targetMind: Blob; uploadsComplete: boolean } | null>(null);
+  const pendingUpload = useRef<{ values: ArtworkCreateFormValues; session: ArtworkUploadSession; targetMind: Blob; foreground: File; uploadsComplete: boolean } | null>(null);
   const [submitIntent, setSubmitIntent] = useState<"draft" | "publish" | null>(null);
   const [targetError, setTargetError] = useState<string | null>(null);
   const [trackingReference, setTrackingReference] = useState<File | null>(null);
+  const [foreground, setForeground] = useState<File | null>(null);
+  const [foregroundPreview, setForegroundPreview] = useState<string | null>(null);
+  const [segmenting, setSegmenting] = useState(false);
+  useEffect(() => {
+    if (!foreground) { setForegroundPreview(null); return; }
+    const url = URL.createObjectURL(foreground);
+    setForegroundPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [foreground]);
   const [conversionError, setConversionError] = useState<string | null>(null);
   const [conversionMessage, setConversionMessage] = useState<string | null>(null);
   const [converting, setConverting] = useState(false);
@@ -173,6 +183,9 @@ export function ArtworkCreateForm({
 
   useEffect(() => {
     let active = true;
+    const abort = new AbortController();
+    setForeground(null);
+    setSegmenting(false);
     setValue("targetImage", undefined as unknown as File, { shouldValidate: false });
     if (!canExtractTarget || !trackingReference) {
       return () => { active = false; };
@@ -190,13 +203,19 @@ export function ArtworkCreateForm({
           setTargetError(validation.error);
           return;
         }
+        setSegmenting(true);
+        const isolated = await segmentForeground(image, abort.signal);
+        if (!active) return;
+        setForeground(isolated);
+        setSegmenting(false);
         setValue("targetImage", image, { shouldDirty: true, shouldValidate: false });
       })
       .catch((error: unknown) => {
         if (!active) return;
+        setSegmenting(false);
         setTargetError(error instanceof Error ? error.message : "Unable to prepare the artwork image for tracking.");
       });
-    return () => { active = false; };
+    return () => { active = false; abort.abort(); };
   }, [trackingReference, canExtractTarget, setValue]);
 
   // The server uses the shared HttpOnly EVERIE session cookie.
@@ -218,6 +237,7 @@ export function ArtworkCreateForm({
         description: "",
         targetImageExtension: fileExtension(values.targetImage),
         targetImageHash,
+        hasForeground: true,
         targetAspectRatio,
         arMode: "spatial_layers",
         creationFlow: "image-video",
@@ -295,6 +315,7 @@ export function ArtworkCreateForm({
           layer.animation === values.spatialLayers[i].animation && layer.blendMode === values.spatialLayers[i].blendMode);
       let pending = same ? prior : null;
       if (!pending) {
+        if (!foreground) throw new Error("Object segmentation is not ready.");
         const targetAspectRatio = await readImageAspectRatio(values.targetImage);
         const layerAspectRatios = await Promise.all(values.spatialLayers.map((layer) => readVideoAspectRatio(layer.file)));
         setStage("ar.create.workflowArtwork");
@@ -307,7 +328,7 @@ export function ArtworkCreateForm({
         setStage("ar.create.workflowUploadPrep");
         const targetHash = await computeBrowserFileSha256(values.targetImage);
         const session = await createSession(values, targetAspectRatio, layerAspectRatios, targetHash);
-        pending = { values, session, targetMind, uploadsComplete: false };
+        pending = { values, session, targetMind, foreground, uploadsComplete: false };
         pendingUpload.current = pending;
       }
       const { session, targetMind } = pending;
@@ -318,6 +339,7 @@ export function ArtworkCreateForm({
           {
             targetImage: values.targetImage,
             targetMind,
+            foreground: pending.foreground,
             spatialLayers: values.spatialLayers.map((layer) => layer.file),
           },
           (value) => dispatch({ type: "upload-step", value }),
@@ -613,8 +635,10 @@ export function ArtworkCreateForm({
                       className="p-2 text-white/35 transition hover:text-rose-200"><Trash2 className="size-4" /></button>
                   </div>
                 ) : null}
-                {targetPreparing ? <p role="status" className="text-xs text-amber-200/75">{t("ar.create.preparingTarget")}</p> : null}
-                {submitAttempted && targetError ? <p role="alert" className="text-xs text-rose-200/80">{localizedArFormError(targetError, language, t, "ar.create.errorImage")}</p> : null}
+                {targetPreparing ? <p role="status" className="text-xs text-amber-200/75">{segmenting ? t("ar.create.segmentingObject") : t("ar.create.preparingTarget")}</p> : null}
+                {foregroundPreview && trackingReference ? <div className="space-y-2"><p className="text-xs font-medium text-amber-100/75">{t("ar.create.foregroundPreview")}</p>{/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={foregroundPreview} alt={t("ar.create.foregroundPreview")} className="mx-auto max-h-48 w-auto rounded-lg bg-[repeating-conic-gradient(#e4e4e7_0%_25%,#fafafa_0%_50%)] bg-[length:16px_16px] object-contain" /></div> : null}
+                {targetError ? <p role="alert" className="text-xs text-rose-200/80">{localizedArFormError(targetError, language, t, "ar.create.errorImage")}</p> : null}
                 {submitAttempted && errors.targetImage?.message && !targetPreparing && !targetError ?
                   <p role="alert" className="text-xs text-rose-200/80">{localizedArFormError(errors.targetImage.message, language, t, "ar.create.errorImage")}</p> : null}
               </div>

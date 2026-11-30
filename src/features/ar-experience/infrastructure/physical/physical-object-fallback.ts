@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { PhysicalDebug } from "./physical-debug";
+import { segmentForeground } from "@/features/artwork/presentation/lib/segment-foreground";
 import { applySimilarity, fitSimilarity, solveRelativePose, type RayPair } from "@/features/ar-experience/domain/physical-pose";
 import type { ArExperienceCallbacks, ArOverlay } from "@/features/ar-experience/domain/ar-experience";
 import { ThreeArOverlayScene } from "@/features/ar-experience/infrastructure/three/three-ar-overlay-scene";
@@ -13,7 +14,7 @@ const MAX_TRACK_AGE = 5500;
 type Point = { x: number; y: number };
 type Rect = Point & { w: number; h: number };
 type Pose = Point & { index: number; width: number; angle: number; score: number; points: Point[]; pairs: RayPair[]; referenceRect: Rect };
-type Frame = { rgba: ArrayBuffer; rect: Rect; gray: Uint8Array; time: number };
+type Frame = { rgba: ArrayBuffer; alpha?: ArrayBuffer; rect: Rect; gray: Uint8Array; time: number };
 type Target = { index: number; overlay: ArOverlay; targetImageUrl?: string };
 type Reply = { id: number; ok: boolean; match?: Pose | null; error?: string; diagnostics?: unknown; kind?: string; stage?: string };
 type Active = { index: number; group: THREE.Group; overlay: ThreeArOverlayScene; ready: boolean; announced: boolean };
@@ -113,6 +114,7 @@ export class PhysicalObjectFallback {
   private confirmedAt = 0;
   private active: Active | null = null;
   private readonly history: Frame[] = [];
+  private readonly segmentationAbort = new AbortController();
 
   constructor(private readonly video: HTMLVideoElement, private readonly renderCanvas: HTMLCanvasElement,
     private readonly scene: THREE.Scene, private readonly camera: THREE.Camera, private readonly targets: readonly Target[],
@@ -184,7 +186,7 @@ export class PhysicalObjectFallback {
         reject(new Error("Physical recognition timed out"));
       }, kind === "reference" ? 90000 : 12000);
       this.pending = { id, resolve, reject, timeout };
-      worker.postMessage({ id, kind, index, frame: { rgba: frame.rgba, rect: frame.rect } }, [frame.rgba]);
+      worker.postMessage({ id, kind, index, frame: { rgba: frame.rgba, rect: frame.rect, alpha: frame.alpha } }, frame.alpha ? [frame.rgba, frame.alpha] : [frame.rgba]);
     });
   }
 
@@ -205,15 +207,51 @@ export class PhysicalObjectFallback {
       for (const target of this.targets.slice(0, 6)) {
         if (this.disposed || this.failed) return;
         if (!target.targetImageUrl) continue;
-        const image = new Image();
-        image.crossOrigin = "anonymous";
-        image.src = target.targetImageUrl;
-        try { await image.decode(); } catch { this.debug.set("reference " + target.index, "image decode failed"); continue; }
-        if (this.disposed || this.failed) return;
-        const frame = capture(this.canvas, image, image.naturalWidth, image.naturalHeight);
-        this.debug.set("state", "preparing reference " + target.index);
-        const reply = await this.send("reference", frame, target.index);
-        this.debug.set("reference " + target.index, reply.diagnostics);
+        try {
+          const signal = this.segmentationAbort.signal;
+          const maskUrl = new URL(target.targetImageUrl, window.location.origin);
+          maskUrl.pathname = maskUrl.pathname.replace(/[^/]+$/, "foreground.png");
+          const response = await fetch(maskUrl, { signal });
+          let blob: Blob;
+          if (response.ok && response.headers.get("content-type")?.includes("image/png")) {
+            blob = await response.blob();
+          } else if (response.status === 404) {
+            this.debug.set("state", "segmenting legacy reference " + target.index);
+            const original = await fetch(target.targetImageUrl, { signal });
+            if (!original.ok) throw new Error("Reference image unavailable");
+            blob = await segmentForeground(await original.blob(), signal);
+          } else {
+            throw new Error("Foreground request failed: HTTP " + response.status);
+          }
+          if (this.disposed || this.failed) return;
+          const url = URL.createObjectURL(blob);
+          let frame: Frame;
+          try {
+            const image = new Image();
+            image.src = url;
+            await image.decode();
+            const maskCanvas = document.createElement("canvas");
+            maskCanvas.width = SIDE; maskCanvas.height = SIDE;
+            const ctx = maskCanvas.getContext("2d");
+            if (!ctx) throw new Error("Foreground mask canvas unavailable");
+            const ratio = SIDE / Math.max(image.naturalWidth, image.naturalHeight);
+            const w = image.naturalWidth * ratio, h = image.naturalHeight * ratio;
+            ctx.drawImage(image, (SIDE-w)/2, (SIDE-h)/2, w, h);
+            const rgba = ctx.getImageData(0, 0, SIDE, SIDE).data;
+            const alpha = new Uint8Array(SIDE*SIDE);
+            for (let i=0; i<alpha.length; i++) alpha[i] = rgba[i*4+3];
+            frame = capture(this.canvas, image, image.naturalWidth, image.naturalHeight);
+            frame.alpha = alpha.buffer;
+          } finally { URL.revokeObjectURL(url); }
+          if (this.disposed || this.failed) return;
+          this.debug.set("state", "preparing isolated reference " + target.index);
+          const reply = await this.send("reference", frame, target.index);
+          this.debug.set("reference " + target.index, reply.diagnostics);
+        } catch (error) {
+          if (this.disposed || this.failed) return;
+          this.debug.set("reference " + target.index, error instanceof Error ? error.message : String(error));
+        }
+
       }
     })();
     return this.preparing;
@@ -392,6 +430,7 @@ export class PhysicalObjectFallback {
 
   dispose() {
     this.disposed = true;
+    this.segmentationAbort.abort();
     this.pause();
     this.closeWorker();
     this.debug.dispose();

@@ -20,7 +20,7 @@ async function upload(slot: SignedUploadSlot, body: File | Blob, contentType: st
 
 export async function uploadArtworkAssets(
   session: ArtworkUploadSession,
-  input: { targetImage: File; targetMind: Blob; overlay?: File; spatialLayers: File[] },
+  input: { targetImage: File; targetMind: Blob; foreground?: File; overlay?: File; spatialLayers: File[] },
   onStep: (step: number) => void,
 ) {
   let step = 1;
@@ -29,6 +29,12 @@ export async function uploadArtworkAssets(
 
   onStep(++step);
   await upload(session.uploads.targetMind, input.targetMind, "application/octet-stream");
+
+  if (session.uploads.foreground) {
+    if (!input.foreground) throw new Error("Foreground reference is missing.");
+    onStep(++step);
+    await upload(session.uploads.foreground, input.foreground, "image/png");
+  }
 
   if (session.uploads.overlay) {
     if (!input.overlay) throw new Error("AR motion video is missing.");

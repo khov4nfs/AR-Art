@@ -1,4 +1,5 @@
-import { normalizedPatches, foregroundPatches, choosePhysicalMatch } from "./physical-match.mjs";
+import { maskedPatches } from "./foreground-mask.mjs";
+import { normalizedPatches, choosePhysicalMatch } from "./physical-match.mjs";
 
 // Pinned model and library. Inference runs in this worker on-device; no camera
 // pixels are passed to the model host or to EVERIE's server.
@@ -47,7 +48,9 @@ self.onmessage = async ({ data }) => {
   try {
     if (data.kind === "reference") {
       const background = {};
-      const patches = foregroundPatches(await features(data.frame), data.frame.rect, background);
+      if (!data.frame.alpha) throw new Error("Foreground mask required");
+      const patches = maskedPatches(await features(data.frame), new Uint8Array(data.frame.alpha), SIDE, background);
+      background.maskSource = "segmented-object";
       if (patches.length >= 8) references.push({ index: data.index, rect: data.frame.rect, patches });
       self.postMessage({ id: data.id, ok: true, diagnostics: { ...background, index: data.index, referencePatches: patches.length, accepted: patches.length >= 8, ms: Math.round(performance.now() - started) } });
     } else if (data.kind === "scan") {

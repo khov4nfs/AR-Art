@@ -4,15 +4,13 @@ import { createReadStream } from "node:fs";
 import { mkdir, readFile, writeFile, stat, rename, copyFile, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ASSET_RELEASE, TRANSFORMERS_VERSION, MODEL_ID, MODEL_REVISION, RUNTIME_FILES, MODEL_FILES, REQUIRED_FILES } from "../public/ar/physical-assets.mjs";
+import { ASSET_RELEASE, TRANSFORMERS_VERSION, MODEL_ID, MODEL_REVISION, RUNTIME_FILES, MODEL_FILES, SEGMENT_MODEL_ID, SEGMENT_MODEL_REVISION, SEGMENT_MODEL_FILES, REQUIRED_FILES } from "../public/ar/physical-assets.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const destination = join(root, "public", "ar", "assets", ASSET_RELEASE);
 const cache = process.env.AR_ASSET_CACHE_DIR ? resolve(process.env.AR_ASSET_CACHE_DIR, ASSET_RELEASE) : destination;
 const marker = "manifest.json";
 const npm = "https://unpkg.com/@huggingface/transformers@" + TRANSFORMERS_VERSION + "/dist/";
-const hf = "https://huggingface.co/" + MODEL_ID + "/resolve/" + MODEL_REVISION + "/";
-const hfTree = "https://huggingface.co/api/models/" + MODEL_ID + "/tree/" + MODEL_REVISION;
 const MAX_BYTES = 100 * 1024 * 1024;
 
 async function request(url, json = false) {
@@ -59,11 +57,7 @@ async function verifiedManifest(dir) {
 async function specs() {
   // UNPKG publishes SRI hashes from the versioned npm package; HF publishes
   // Git blob IDs and LFS SHA-256 IDs at the pinned model revision.
-  const [runtime, modelRoot, modelOnnx] = await Promise.all([
-    request(npm + "?meta", true),
-    request(hfTree, true),
-    request(hfTree + "/onnx", true),
-  ]);
+  const runtime = await request(npm + "?meta", true);
   const result = [];
   for (const file of RUNTIME_FILES) {
     const entry = runtime.files?.find(item => item.path === "/dist/" + file);
@@ -71,15 +65,20 @@ async function specs() {
     result.push({ file: "runtime/" + file, url: npm + file, size: entry.size,
       sha256: Buffer.from(entry.integrity.slice(7), "base64").toString("hex") });
   }
-  for (const file of MODEL_FILES) {
+  for (const [id, revision, modelFiles] of [[MODEL_ID, MODEL_REVISION, MODEL_FILES], [SEGMENT_MODEL_ID, SEGMENT_MODEL_REVISION, SEGMENT_MODEL_FILES]]) {
+    const hf = "https://huggingface.co/" + id + "/resolve/" + revision + "/";
+    const tree = "https://huggingface.co/api/models/" + id + "/tree/" + revision;
+    const [modelRoot, modelOnnx] = await Promise.all([request(tree, true), request(tree + "/onnx", true)]);
+    for (const file of modelFiles) {
     const entry = [...modelRoot, ...modelOnnx].find(item => item.path === file);
     if (!entry || !entry.size) throw new Error("Missing pinned model file " + file);
     const sha256 = entry.lfs?.oid ?? entry.lfs?.sha256;
     const gitSha = entry.oid;
     if (file.endsWith(".onnx") && !/^[a-f0-9]{64}$/.test(sha256 ?? "")) throw new Error("Missing model LFS SHA-256");
     if (!sha256 && !/^[a-f0-9]{40}$/.test(gitSha ?? "")) throw new Error("Missing model Git blob hash");
-    result.push({ file: "models/" + MODEL_ID + "/" + file, url: hf + file,
+    result.push({ file: "models/" + id + "/" + file, url: hf + file,
       size: entry.lfs?.size ?? entry.size, sha256, gitSha });
+    }
   }
   return result;
 }

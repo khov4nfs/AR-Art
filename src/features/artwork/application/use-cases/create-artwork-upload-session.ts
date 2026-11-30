@@ -36,6 +36,7 @@ export interface CreateUploadSessionInput {
   targetImageExtension: "jpg" | "jpeg" | "png" | "webp" | "heic" | "heif";
   targetAspectRatio: number;
   targetImageHash?: string | null;
+  hasForeground?: boolean;
   arMode: ArtworkArMode;
   overlayExtension?: "mp4" | "webm" | "mov";
   overlayAspectRatio?: number;
@@ -74,6 +75,7 @@ export class CreateArtworkUploadSession {
 
     const targetImagePath = `${id}/target.${input.targetImageExtension}`;
     const targetFilePath = `${id}/target.mind`;
+    const foregroundPath = input.hasForeground ? `${id}/foreground.png` : undefined;
     const overlayPath = input.overlayExtension
       ? `${id}/overlay.${input.overlayExtension}`
       : null;
@@ -86,6 +88,7 @@ export class CreateArtworkUploadSession {
 
     const arConfig = {
       targetAspectRatio: input.targetAspectRatio,
+      ...(foregroundPath ? { foregroundPath } : {}),
       ...(input.arMode === "motion_extract"
         ? { thresholdLow: 0.08, thresholdHigh: 0.18 }
         : input.arMode === "transparent_motion"
@@ -152,6 +155,7 @@ export class CreateArtworkUploadSession {
       ...spatialLayers.map((layer) => this.storage.createSignedUpload(layer.assetPath)),
     ]);
 
+    const foreground = foregroundPath ? await this.storage.createSignedUpload(foregroundPath) : undefined;
     return {
       artworkId: id,
       slug,
@@ -159,6 +163,7 @@ export class CreateArtworkUploadSession {
       uploads: {
         targetImage,
         targetMind,
+        ...(foreground ? { foreground } : {}),
         ...(overlay ? { overlay } : {}),
         spatialLayers: layerSlots.map((slot, index) => ({
           id: spatialLayers[index]!.layerId,
