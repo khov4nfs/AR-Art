@@ -209,3 +209,28 @@ test("server converter outage is localized without blaming the uploaded video", 
   assert.equal(enMessage, en["ar.create.converterUnavailable"]);
   assert.notEqual(viMessage, vi["ar.create.errorVideo"]);
 });
+
+
+test("AR admin dialog light accents meet readable contrast and remain scoped", () => {
+  const css = readFileSync(path.resolve(process.cwd(), "src/app/globals.css"), "utf8");
+  const luminance = (hex: string) => {
+    const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  };
+  const contrast = (a: string, b: string) => {
+    const values = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (values[0] + 0.05) / (values[1] + 0.05);
+  };
+  for (const token of ["gold", "error", "muted"]) {
+    const match = css.match(new RegExp("--ar-dialog-" + token + ": (#[0-9a-f]{6});"));
+    assert.ok(match, token);
+    for (const surface of ["#ffffff", "#f8fafc", "#f4f4f6"]) {
+      assert.ok(contrast(match[1], surface) >= 4.5, token + " on " + surface);
+    }
+  }
+  assert.ok(css.includes("html:not(.dark) .admin-shell .admin-ar-dialog"));
+  assert.ok(css.includes('color: var(--ar-dialog-error) !important;'));
+  assert.ok(css.includes('color: var(--ar-dialog-gold) !important;'));
+  assert.ok(css.includes('input:not([type="file"])::placeholder'));
+});

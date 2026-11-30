@@ -2178,6 +2178,67 @@ html:not(.dark) .admin-shell .admin-ar-create form label:has(input[type="file"])
 html:not(.dark) .admin-shell .admin-ar-create form label:has(input[type="file"]):hover {
   border-color: #c5a880;
 }
+
+/* AR admin dialog light palette: pale dark-theme accents must not carry over
+   onto white upload surfaces. Scope to these dialogs, never the camera UI. */
+html:not(.dark) .admin-shell .admin-ar-dialog {
+  --ar-dialog-gold: #78551c;
+  --ar-dialog-error: #b42336;
+  --ar-dialog-muted: #52525b;
+}
+html:not(.dark) .admin-shell .admin-ar-dialog .everie-modal-surface :is(
+  [class*="text-amber-100"], [class*="text-amber-200"]
+) {
+  color: var(--ar-dialog-gold) !important;
+}
+html:not(.dark) .admin-shell .admin-ar-dialog .everie-modal-surface :is(
+  [class*="text-rose-200"], [class*="text-rose-300"], [role="alert"]
+) {
+  color: var(--ar-dialog-error) !important;
+}
+html:not(.dark) .admin-shell .admin-ar-dialog .everie-modal-surface [class*="hover:text-rose-200"]:hover {
+  color: var(--ar-dialog-error) !important;
+}
+html:not(.dark) .admin-shell .admin-ar-dialog .everie-modal-surface [class*="text-emerald-100"] {
+  color: #166534 !important;
+}
+html:not(.dark) .admin-shell .admin-ar-create form input:not([type="file"]) {
+  background-color: #ffffff !important;
+  color: #18181b !important;
+  border-color: #a1a1aa !important;
+}
+html:not(.dark) .admin-shell .admin-ar-create form input:not([type="file"])::placeholder {
+  color: var(--ar-dialog-muted, #52525b) !important;
+  opacity: 1;
+}
+html:not(.dark) .admin-shell .admin-ar-create form input[aria-invalid="true"] {
+  border-color: var(--ar-dialog-error, #b42336) !important;
+}
+html:not(.dark) .admin-shell .admin-ar-create form input:focus-visible,
+html:not(.dark) .admin-shell .admin-ar-create form label:has(input[type="file"]:focus-visible) {
+  outline: 2px solid #78551c;
+  outline-offset: 2px;
+}
+html:not(.dark) .admin-shell .admin-ar-create form label:has(input[type="file"]) {
+  border-color: #71717a !important;
+  color: #18181b !important;
+}
+html:not(.dark) .admin-shell .admin-ar-create form label:has(input[type="file"]):hover {
+  border-color: #78551c !important;
+}
+html:not(.dark) .admin-shell .admin-ar-create form button[type="submit"]:not(:disabled) {
+  color: #18181b !important;
+}
+html:not(.dark) .admin-shell .admin-ar-create .admin-ar-create-actions > button:disabled {
+  background-color: #e4e4e7 !important;
+  color: #52525b !important;
+  opacity: 1;
+}
+html:not(.dark) .admin-shell .admin-ar-create .creator-success-copy h1 .text-transparent {
+  background-image: none;
+  color: var(--ar-dialog-gold, #78551c) !important;
+}
+
 @media (max-width: 1023px) {
   .admin-shell .admin-ar-create form > aside {
     min-height: 18rem;
