@@ -49,7 +49,7 @@ if ! docker compose version >/dev/null 2>&1; then
   if [[ "$apt_ready" == false ]]; then apt-get update; apt_ready=true; fi
   compose_pkg=""
   for pkg in docker-compose-v2 docker-compose-plugin; do
-    if apt-cache policy "$pkg" | grep -qE 'Candidate: [0-9]'; then compose_pkg="$pkg"; break; fi
+    if apt-cache policy "$pkg" | grep -E 'Candidate: [0-9]' >/dev/null; then compose_pkg="$pkg"; break; fi
   done
   [[ -n "$compose_pkg" ]] || die "No Compose v2 package in configured apt sources. Configure the official Docker apt repository for this OS and rerun (existing Docker will not be replaced)."
   apt_install "$compose_pkg"
@@ -60,7 +60,18 @@ if ! docker info >/dev/null 2>&1; then
 fi
 docker info >/dev/null || die "Docker daemon unavailable."
 docker compose version
-docker buildx version >/dev/null || die "Docker Buildx is missing. Install the matching docker-buildx or docker-buildx-plugin from your configured apt repository."
+if ! docker buildx version >/dev/null 2>&1; then
+  log "Installing Docker Buildx from configured apt repositories"
+  command -v apt-get >/dev/null || die "Docker Buildx is missing."
+  if [[ "$apt_ready" == false ]]; then apt-get update; apt_ready=true; fi
+  buildx_pkg=""
+  for pkg in docker-buildx docker-buildx-plugin; do
+    if apt-cache policy "$pkg" | grep -E 'Candidate: [0-9]' >/dev/null; then buildx_pkg="$pkg"; break; fi
+  done
+  [[ -n "$buildx_pkg" ]] || die "No matching Buildx package available. Configure the official Docker apt repository for this OS."
+  apt_install "$buildx_pkg"
+fi
+docker buildx version >/dev/null
 # Only the preflight/maintenance inspection needs host Node. The app builds
 # and runs in Docker. Never change a system Node installation.
 temp=""
