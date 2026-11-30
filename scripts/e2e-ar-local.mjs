@@ -51,7 +51,7 @@ for (const [locale, homeText, scannerText, galleryText] of [
     const html = await res.text();
     assert.ok(html.includes(text), `Expected ${text} on ${route} for ${locale}`);
     if (route === "/ar") {
-      assert.ok(!html.includes(\'href="?tracking=physical"\') && !html.includes(\'href="?tracking=planar"\'), "Scanner must not expose separate modes");
+      assert.ok(!html.includes('href="?tracking=physical"') && !html.includes('href="?tracking=planar"'), "Scanner must not expose separate modes");
     }
     if (route === "/gallery") {
       // Gallery must reuse the SAME header/menu/footer as the EVERIE homepage.
