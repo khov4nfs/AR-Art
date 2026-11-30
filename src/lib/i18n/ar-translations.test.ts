@@ -234,3 +234,11 @@ test("AR admin dialog light accents meet readable contrast and remain scoped", (
   assert.ok(css.includes('color: var(--ar-dialog-gold) !important;'));
   assert.ok(css.includes('input:not([type="file"])::placeholder'));
 });
+
+test("Vietnamese video conversion errors preserve failing step and HTTP status", () => {
+  const translate = (message: string) => localizedArFormError(message, "vi", key => vi[key], "ar.create.errorVideo");
+  assert.match(translate("Video conversion request failed (chunk, HTTP 413).") ?? "", /tải video lên.*HTTP 413/);
+  assert.match(translate("Video conversion request failed (finish, network).") ?? "", /chuyển đổi.*lỗi kết nối/);
+  assert.match(translate("The server could not convert this video. Check the original file.") ?? "", /FFmpeg/);
+  assert.match(translate("Video converter is busy. Please try again shortly.") ?? "", /đang bận/);
+});

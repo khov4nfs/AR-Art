@@ -32,6 +32,9 @@ export function validateOriginalVideo(file: File): string | null {
 
 export function videoNeedsConversion(file: File): boolean {
   const extension = file.name.split(".").pop()?.toLowerCase();
+  // iOS Files may return an empty or generic MIME for a prepacked MP4.
+  // The upload API still validates the actual bytes and size.
+  if (isPackedAlphaVideoName(file.name) && file.size > 0 && file.size <= AR_VIDEO_READY_MAX_SIZE && (!file.type || file.type === "application/octet-stream")) return false;
   return extension === "mov" || extension === "webm" ||
     file.size > AR_VIDEO_READY_MAX_SIZE ||
     file.type !== "video/mp4";

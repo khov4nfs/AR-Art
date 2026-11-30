@@ -394,8 +394,10 @@ export function ArtworkCreateForm({
   }
 
   function selectVideo(files: FileList | null) {
-    const file = files?.item(0);
-    if (!file) return;
+    const selected = files?.item(0);
+    if (!selected) return;
+    const file = /\.alpha\.mp4$/i.test(selected.name) && (!selected.type || selected.type === "application/octet-stream")
+      ? new File([selected], selected.name, { type: "video/mp4", lastModified: selected.lastModified }) : selected;
     // Changing the animation cannot repair a failed artwork-image tracking target.
     setConversionError(null);
     setSubmitAttempted(false);

@@ -57,3 +57,10 @@ test("missing FFmpeg/FFprobe is a server dependency failure, not a corrupt MOV/M
   assert.equal(isVideoConverterToolUnavailable(new Error("invalid media")), false);
   assert.equal(isVideoConverterToolUnavailable(null), false);
 });
+
+test("prepacked alpha MP4 from iOS Files can skip conversion even with generic MIME", () => {
+  assert.equal(videoNeedsConversion(original("fern.alpha.mp4", "", 229900)), false);
+  assert.equal(videoNeedsConversion(original("fern.alpha.mp4", "application/octet-stream", 229900)), false);
+  assert.equal(videoNeedsConversion(original("fern.alpha.mp4", "", 7 * 1024 * 1024)), true);
+  assert.equal(videoNeedsConversion(original("fern.mp4", "", 229900)), true);
+});

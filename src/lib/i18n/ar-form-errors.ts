@@ -25,6 +25,26 @@ export function localizedArFormError(
   fallback: string,
 ): string | undefined {
   if (!message) return undefined;
+  const transport = /^Video conversion request failed \((init|chunk|finish), (HTTP \d{3}|network)\)\.$/.exec(message);
+  if (transport && language === "vi") {
+    const steps = { init: "khởi tạo", chunk: "tải video lên", finish: "chuyển đổi" } as const;
+    const step = steps[transport[1] as keyof typeof steps];
+    return `Không thể ${step} (${transport[2] === "network" ? "lỗi kết nối" : transport[2]}). Vui lòng thử lại.`;
+  }
+  if (language === "vi") {
+    const conversionDetails: Record<string, string> = {
+      "The server could not convert this video. Check the original file.": "Máy chủ không chuyển đổi được video (FFmpeg). Vui lòng thử lại hoặc dùng MP4 alpha đã xử lý.",
+      "Video conversion timed out. Try a shorter video.": "Máy chủ chuyển đổi video quá thời gian cho phép. Hãy thử video ngắn hơn.",
+      "Video converter is busy. Please try again shortly.": "Máy chủ đang bận xử lý video khác. Vui lòng thử lại sau.",
+      "Another video is being converted. Please try again shortly.": "Máy chủ đang chuyển đổi video khác. Vui lòng thử lại sau.",
+      "Video conversion is temporarily unavailable due to server storage.": "Máy chủ không đủ dung lượng tạm để chuyển đổi video.",
+      "Cannot read this MOV/MP4/WebM video.": "Máy chủ không đọc được định dạng video (FFprobe).",
+      "Video conversion session expired or missing.": "Phiên tải video đã hết hạn hoặc bị mất. Vui lòng thử lại.",
+      "Original video upload is incomplete.": "Video tải lên chưa đầy đủ. Vui lòng thử lại.",
+      "Incomplete video chunk. Try saving again.": "Một phần video tải lên chưa đầy đủ. Vui lòng thử lại.",
+    };
+    if (conversionDetails[message]) return conversionDetails[message];
+  }
   const key = validationKeys[message];
   if (key) return t(key);
   return language === "vi" ? t(fallback) : message;
