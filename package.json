@@ -19,7 +19,8 @@
     "test": "node --experimental-transform-types --test src/lib/i18n/ar-translations.test.ts src/features/collection/domain/collection.test.ts src/features/artwork/domain/artwork-create-form-schema.test.ts src/features/artwork/application/use-cases/list-studio-artworks.test.ts src/features/artwork/application/use-cases/target-uniqueness.test.ts src/features/ar-experience/domain/scanner-targets.test.ts src/features/artwork/domain/original-video.test.ts src/features/gallery/domain/gallery-artwork.test.ts src/features/ar-experience/domain/video-plane-fit.test.ts src/features/auth/domain/everie-request-origin.test.ts src/features/artwork/infrastructure/local/ar-media-path.test.ts deploy/verify-production.test.mjs scripts/physical-match.test.mjs src/features/ar-experience/domain/physical-pose.test.ts scripts/release-source.test.mjs src/features/artwork/domain/foreground-alpha.test.ts scripts/start-standalone.test.mjs src/features/ar-experience/domain/scan-window.test.ts src/features/ar-experience/domain/tracking-recovery.test.ts scripts/reference-feature-cache.test.mjs scripts/low-memory-runtime.test.mjs src/features/ar-experience/domain/startup-checkpoint.test.ts",
     "test:e2e": "node scripts/e2e-ar-local.mjs",
     "release:zip": "node scripts/release-source.mjs",
-    "setup:start": "bash scripts/setup-and-start.sh"
+    "setup:start": "bash scripts/setup-and-start.sh",
+    "test:ar-model": "node scripts/e2e-ar-model-startup.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.3.0",

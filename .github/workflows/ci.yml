@@ -27,7 +27,9 @@ jobs:
           npm_config_allow_scripts=canvas NPM_CONFIG_ALLOW_SCRIPTS=canvas \
             COOKIE_SECURE=true HOSTNAME=127.0.0.1 PORT=3005 bash scripts/setup-and-start.sh --build-only
 
-      - name: AR HTTP end-to-end smoke
+      - name: Install Chromium for real AR inference smoke
+        run: npx playwright install --with-deps chromium
+      - name: AR HTTP and model end-to-end smoke
         run: |
           # Git excludes uploads; the image creates this directory at runtime.
           # Reproduce the directory locally without bundling private media.
@@ -40,3 +42,4 @@ jobs:
             sleep 1
           done
           npm run test:e2e
+          npm run test:ar-model
