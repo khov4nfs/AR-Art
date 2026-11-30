@@ -85,6 +85,23 @@ encoders="$("$AR_ART_FFMPEG_PATH" -hide_banner -encoders 2>&1)"
 [[ "$encoders" =~ [[:space:]]libx264[[:space:]] ]] || die "FFmpeg lacks the libx264 encoder required by AR video conversion."
 log "FFmpeg and FFprobe verified"
 
+# Prepare old published masks once on the host before opening the scanner.
+# No Chromium installation on empty/new registries or --build-only.
+if [[ "$build_only" == false ]]; then
+  if missing="$(node scripts/backfill-ar-foreground.mjs --check)"; then
+    if [[ "$missing" =~ ^[0-9]+$ && "$missing" != "0" ]]; then
+      log "Preparing $missing legacy foreground reference(s) on the host"
+      if npx --no-install playwright install chromium && npm run ar:foreground; then
+        log "Legacy foreground references prepared"
+      else
+        printf '[setup] Legacy foreground preparation incomplete; existing scanner fallback is available.\n' >&2
+      fi
+    fi
+  else
+    printf '[setup] Could not inspect legacy references; no files changed.\n' >&2
+  fi
+fi
+
 log "Building production application (including verified AR model assets)"
 NODE_ENV=production npm run build
 if [[ "$build_only" == true ]]; then

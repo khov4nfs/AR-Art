@@ -38,7 +38,14 @@ Lệnh cài dependencies từ lockfile, chạy postinstall trực tiếp (vì
 `.npmrc` tắt lifecycle hooks), kiểm tra FFmpeg/FFprobe và libx264,
 chuẩn bị tài nguyên AI, build và chạy Next.js production ở foreground.
 Mặc định bind 127.0.0.1:3005, secure cookie bật; Ctrl+C để dừng.
-Không ghi đè .env, session secret, CMS, AR registry hoặc uploads.
+Không ghi đè .env, session secret, CMS, AR registry hoặc uploads hiện có.
+Nếu sản phẩm AR cũ đã publish chưa có foreground.png, script chuẩn bị mask
+một lần trên máy host bằng Chromium headless và model SlimSAM đã tải.
+Chỉ tạo file còn thiếu, không sửa registry; nếu thất bại vẫn chạy server với
+fallback hiện tại. Chromium chỉ được tải khi có ảnh cũ cần xử lý.
+Linux thiếu thư viện Chromium: cài theo hướng dẫn Playwright của hệ điều hành.
+Có thể chạy riêng khi server đã dừng: `npm run ar:foreground -- --check`
+và `npm run ar:foreground` (cần Chromium đã cài).
 Nếu dùng Cloudflare Tunnel, đặt SITE_URL đúng URL HTTPS public hiện tại
 (ví dụ truyền biến môi trường khi chạy); script không tự tạo tunnel hay
 thay đổi cấu hình domain production. Với demo HTTP thuần, chỉ đặt

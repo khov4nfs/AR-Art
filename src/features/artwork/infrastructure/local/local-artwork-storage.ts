@@ -58,6 +58,10 @@ export class LocalArtworkStorage implements ArtworkStorage {
   }
   async removeAssets(artwork: Artwork) {
     for (const mediaPath of artworkPaths(artwork)) await fs.rm(arMediaDiskPath(mediaPath), { force: true });
+    // Offline legacy backfill does not modify the registry. Clean its derived
+    // foreground together with the artwork, even without foregroundPath.
+    const derived = artwork.id + "/foreground.png";
+    if (!artwork.arConfig.foregroundPath && validArMediaPath(derived)) await fs.rm(arMediaDiskPath(derived), { force: true });
   }
   getPublicUrls(artwork: Artwork) {
     return {
