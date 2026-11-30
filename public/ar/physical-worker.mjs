@@ -1,4 +1,5 @@
 import { maskedPatches } from "./foreground-mask.mjs";
+import { referenceKey, readReferenceFeatures, writeReferenceFeatures } from "./reference-feature-cache.mjs";
 import { normalizedPatches, choosePhysicalMatch } from "./physical-match.mjs";
 
 // Pinned model and library. Inference runs in this worker on-device; no camera
@@ -57,6 +58,17 @@ self.onmessage = async ({ data }) => {
     if (data.kind === "reference") {
       const background = {};
       if (!data.frame.alpha) throw new Error("Foreground mask required");
+      // Initialize DINO before the camera/renderer even on a cache hit.
+      // Cache only published reference descriptors, never live camera frames.
+      await getRuntime();
+      const key = await referenceKey(data.frame).catch(() => null);
+      const cached = await readReferenceFeatures(key);
+      if (cached) {
+        references.push({ index: data.index, rect: data.frame.rect, patches: cached.patches, scenePatches: cached.scenePatches });
+        self.postMessage({ id: data.id, ok: true, diagnostics: { index: data.index, referencePatches: cached.patches.length,
+          accepted: true, cache: "hit", maskSource: "segmented-object", ms: Math.round(performance.now()-started) } });
+        return;
+      }
       const patches = maskedPatches(await features(data.frame), new Uint8Array(data.frame.alpha), SIDE, background);
       // DINO patch embeddings include surrounding visual context. Keep an
       // original-context descriptor at the same masked coordinates as well as
@@ -73,7 +85,11 @@ self.onmessage = async ({ data }) => {
         scenePatches = contextual.map(p => ({ ...p, foreground: foreground.has(p.x + ":" + p.y) }));
       }
       background.maskSource = "segmented-object";
-      if (patches.length >= 8) references.push({ index: data.index, rect: data.frame.rect, patches, scenePatches });
+      if (patches.length >= 8) {
+        references.push({ index: data.index, rect: data.frame.rect, patches, scenePatches });
+        await writeReferenceFeatures(key, patches, scenePatches);
+      }
+      background.cache = "miss";
       self.postMessage({ id: data.id, ok: true, diagnostics: { ...background, index: data.index, referencePatches: patches.length, accepted: patches.length >= 8, ms: Math.round(performance.now() - started) } });
     } else if (data.kind === "scan") {
       const diagnostics = { reason: "no_references" };

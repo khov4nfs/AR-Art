@@ -155,8 +155,9 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
       )}
 
       {status === "starting" && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/65">
-          <LoaderCircle className="size-8 animate-spin text-amber-200" aria-label={t("ar.scanner.starting")} />
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/65 px-6 text-center">
+          <LoaderCircle className="size-8 animate-spin text-amber-200" aria-hidden="true" />
+          <p role="status" className="text-sm text-white">{t("ar.scanner.starting")}</p>
         </div>
       )}
 

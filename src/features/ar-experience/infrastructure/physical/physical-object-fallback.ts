@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { PhysicalDebug } from "./physical-debug";
 import { recoveryState } from "@/features/ar-experience/domain/tracking-recovery";
 import { visibleVideoRect, scanWindows, projectScanPose, stationaryMatch } from "@/features/ar-experience/domain/scan-window";
-import { segmentForeground } from "@/features/artwork/presentation/lib/segment-foreground";
+import { cachedLegacyForeground } from "@/features/artwork/presentation/lib/legacy-foreground-cache";
 import { applySimilarity, fitSimilarity, solveRelativePose, type RayPair } from "@/features/ar-experience/domain/physical-pose";
 import type { ArExperienceCallbacks, ArOverlay } from "@/features/ar-experience/domain/ar-experience";
 import { ThreeArOverlayScene } from "@/features/ar-experience/infrastructure/three/three-ar-overlay-scene";
@@ -221,7 +221,7 @@ export class PhysicalObjectFallback {
             blob = await response.blob();
           } else if (response.status === 404) {
             this.debug.set("state", "segmenting legacy reference " + target.index);
-            blob = await segmentForeground(originalBlob, signal);
+            blob = await cachedLegacyForeground(originalBlob, signal);
           } else {
             throw new Error("Foreground request failed: HTTP " + response.status);
           }
@@ -266,6 +266,9 @@ export class PhysicalObjectFallback {
       if (this.disposed || this.failed) return;
       if (!prepared.length) throw new Error("No isolated object references available.");
       // All one-shot SAM workers have terminated before allocating DINO.
+      // Give the browser an event-loop turn before allocating the next WASM runtime.
+      await new Promise<void>(resolve => window.setTimeout(resolve, 100));
+      if (this.disposed || this.failed) return;
       this.worker = new Worker("/ar/physical-worker.mjs", { type: "module" });
       this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
         if (data.kind === "progress") { this.debug.set("worker", data.stage ?? "-"); return; }
