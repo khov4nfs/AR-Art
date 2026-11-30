@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { PhysicalDebug } from "./physical-debug";
 import { recoveryState } from "@/features/ar-experience/domain/tracking-recovery";
+import { confirmsCandidate, retryCandidate } from "@/features/ar-experience/domain/recognition-confirmation";
 import { visibleVideoRect, scanWindows, projectScanPose, stationaryMatch } from "@/features/ar-experience/domain/scan-window";
 import { cachedLegacyForeground } from "@/features/artwork/presentation/lib/legacy-foreground-cache";
 import { applySimilarity, fitSimilarity, solveRelativePose, type RayPair } from "@/features/ar-experience/domain/physical-pose";
@@ -115,6 +116,8 @@ export class PhysicalObjectFallback {
   private pose: Pose | null = null;
   private candidate: Pose | null = null;
   private candidateAt = 0;
+  private candidateFrame: Frame | null = null;
+  private candidateMisses = 0;
   private confirmedAt = 0;
   private lastGoodPoseAt = 0;
   private poseHidden = false;
@@ -144,11 +147,17 @@ export class PhysicalObjectFallback {
     this.reset(false);
   }
 
+  private clearCandidate() {
+    this.candidate = null;
+    this.candidateFrame = null;
+    this.candidateMisses = 0;
+  }
+
   private reset(notify: boolean) {
     const active = this.active;
     this.active = null;
     this.pose = null;
-    this.candidate = null;
+    this.clearCandidate();
     this.previous = null;
     this.lastGoodPoseAt = 0;
     this.poseHidden = false;
@@ -333,19 +342,42 @@ export class PhysicalObjectFallback {
       this.debug.set("match", diagnostics);
       this.debug.set("frame age ms", Math.round(now - frame.time));
       if (!match || now - frame.time > MAX_MATCH_AGE) {
+        const last = this.history.at(-1) ?? frame;
+        const reason = (diagnostics as { reason?: string } | undefined)?.reason ?? "";
+        if (!match && this.candidate && this.candidateFrame &&
+            Math.abs(last.rect.w - this.candidateFrame.rect.w) < .01 &&
+            Math.abs(last.rect.h - this.candidateFrame.rect.h) < .01 &&
+            retryCandidate(now - this.candidateAt, this.candidateMisses,
+              stationaryMatch(this.candidateFrame.gray, last.gray, SIDE, this.candidate.points), reason)) {
+          this.candidateMisses++;
+          this.debug.set("decision", "one stationary miss; retrying candidate crop");
+          return;
+        }
         this.debug.set("decision", match ? "stale inference" : "no match");
-        this.candidate = null;
+        this.clearCandidate();
         this.searchWindow++;
         return;
       }
       // Reconcile asynchronous inference with the live frame using patch flow.
       let aligned: Pose | null = match;
       let previous = frame;
-      for (const next of this.history) {
-        if (next.time <= previous.time) continue;
-        aligned = follow(previous, next, aligned);
-        if (!aligned) break;
-        previous = next;
+      const latest = this.history.at(-1);
+      if (latest && latest.time >= frame.time &&
+          Math.abs(latest.rect.w - frame.rect.w) < .01 &&
+          Math.abs(latest.rect.h - frame.rect.h) < .01 &&
+          stationaryMatch(frame.gray, latest.gray, SIDE, match.points)) {
+        previous = latest;
+        this.debug.set("alignment", "stationary textured match");
+      } else {
+        for (const next of this.history) {
+          if (next.time <= previous.time) continue;
+          if (Math.abs(next.rect.w - previous.rect.w) < .01 &&
+              Math.abs(next.rect.h - previous.rect.h) < .01 &&
+              stationaryMatch(previous.gray, next.gray, SIDE, aligned.points)) continue;
+          aligned = follow(previous, next, aligned);
+          if (!aligned) break;
+          previous = next;
+        }
       }
       if (!aligned) {
         const latest = this.history.at(-1);
@@ -356,21 +388,23 @@ export class PhysicalObjectFallback {
           this.debug.set("alignment", "stationary textured match");
         } else {
           this.debug.set("decision", "patch flow lost during inference");
-          this.candidate = null;
+          this.clearCandidate();
           return;
         }
       }
-      if (this.active && this.active.index !== aligned.index) this.reset(true);
+      // Do not dispose an existing product on a single competing match.
       const confirmed = this.active?.index === aligned.index ||
-        (this.candidate?.index === aligned.index && now - this.candidateAt < MAX_TRACK_AGE &&
-        Math.hypot(this.candidate.x - aligned.x, this.candidate.y - aligned.y) < 0.16 &&
-        Math.abs(Math.log(this.candidate.width / aligned.width)) < 0.35);
+        (this.candidate !== null && confirmsCandidate(this.candidate, aligned, now - this.candidateAt));
       if (!confirmed) {
         this.debug.set("decision", "waiting for second consistent match");
         this.candidate = aligned;
         this.candidateAt = now;
+        this.candidateFrame = { ...previous, rgba: new ArrayBuffer(0) };
+        this.candidateMisses = 0;
         return;
       }
+      if (this.active && this.active.index !== aligned.index) this.reset(true);
+      this.clearCandidate();
       this.debug.set("decision", "confirmed " + aligned.index);
       this.confirmedAt = now;
       this.lastGoodPoseAt = now;
@@ -382,7 +416,8 @@ export class PhysicalObjectFallback {
       this.fail(error);
     } finally {
       this.scanBusy = false;
-      this.nextScan = performance.now() + SCAN_INTERVAL;
+      // No additional inference worker; accelerate only the second confirmation.
+      this.nextScan = performance.now() + (this.candidate ? 250 : SCAN_INTERVAL);
     }
   }
 
