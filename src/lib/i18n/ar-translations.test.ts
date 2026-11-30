@@ -250,3 +250,17 @@ test("publish workflow preserves stage and backend error in Vietnamese", () => {
   assert.match(translate("AR workflow [ar.create.workflowUploading]: Upload failed. (HTTP 502; mp4)") ?? "", /HTTP 502/);
   assert.match(translate("AR workflow [ar.create.workflowPublishing]: The current Everie MVP supports up to 10 published products.") ?? "", /giới hạn/);
 });
+
+
+test("AR scanner has one engine and no physical/planar mode links", () => {
+  const hook = readFileSync(path.resolve(process.cwd(), "src/features/ar-experience/presentation/hooks/use-ar-experience.ts"), "utf8");
+  assert.match(hook, /new PhysicalCameraEngine\(\)/);
+  assert.doesNotMatch(hook, /MindArImageEngine|browserTrackingMode|preloadMindArRuntime/);
+  for (const name of ["universal-ar-viewer", "ar-viewer"]) {
+    const source = readFileSync(path.resolve(process.cwd(), "src/features/ar-experience/presentation/components/" + name + ".tsx"), "utf8");
+    assert.doesNotMatch(source, /tracking=(?:physical|planar)|compileMindTargetImages|browserTrackingMode/);
+  }
+  const form = readFileSync(path.resolve(process.cwd(), "src/features/artwork/presentation/components/artwork-create-form.tsx"), "utf8");
+  assert.doesNotMatch(form, /compileMindTarget\(/);
+  assert.match(form, /trackingEngine: "object"/);
+});
