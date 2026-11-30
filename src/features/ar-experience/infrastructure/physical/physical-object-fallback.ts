@@ -7,8 +7,8 @@ import { ThreeArOverlayScene } from "@/features/ar-experience/infrastructure/thr
 
 const SIDE = 224;
 const SEARCH_DELAY = 1200;
-const SCAN_INTERVAL = 650;
-const TRACK_INTERVAL = 100;
+const SCAN_INTERVAL = 1000;
+const TRACK_INTERVAL = 125;
 const MAX_MATCH_AGE = 4000;
 const MAX_TRACK_AGE = 5500;
 type Point = { x: number; y: number };
@@ -193,20 +193,10 @@ export class PhysicalObjectFallback {
     });
   }
 
-  private prepare() {
+  prepareReferences() {
     this.preparing ??= (async () => {
       this.debug.set("state", "worker startup");
-      this.worker = new Worker("/ar/physical-worker.mjs", { type: "module" });
-      this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
-        if (data.kind === "progress") { this.debug.set("worker", data.stage ?? "-"); return; }
-        const pending = this.pending;
-        if (!pending || pending.id !== data.id) return;
-        window.clearTimeout(pending.timeout);
-        this.pending = null;
-        if (data.ok) pending.resolve(data);
-        else pending.reject(new Error(data.error ?? "Physical worker failed"));
-      };
-      this.worker.onerror = event => this.fail(new Error(event.message || "Physical model worker failed to load"));
+      const prepared: Array<{ index: number; frame: Frame }> = [];
       for (const target of this.targets.slice(0, 6)) {
         if (this.disposed || this.failed) return;
         if (!target.targetImageUrl) continue;
@@ -257,14 +247,35 @@ export class PhysicalObjectFallback {
           } finally { URL.revokeObjectURL(url); URL.revokeObjectURL(originalUrl); }
           if (this.disposed || this.failed) return;
           this.debug.set("state", "preparing isolated reference " + target.index);
-          const reply = await this.send("reference", frame, target.index);
-          this.debug.set("reference " + target.index, reply.diagnostics);
+          prepared.push({ index: target.index, frame });
         } catch (error) {
           if (this.disposed || this.failed) return;
           this.debug.set("reference " + target.index, error instanceof Error ? error.message : String(error));
         }
 
       }
+      if (this.disposed || this.failed) return;
+      if (!prepared.length) throw new Error("No isolated object references available.");
+      // All one-shot SAM workers have terminated before allocating DINO.
+      this.worker = new Worker("/ar/physical-worker.mjs", { type: "module" });
+      this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+        if (data.kind === "progress") { this.debug.set("worker", data.stage ?? "-"); return; }
+        const pending = this.pending;
+        if (!pending || pending.id !== data.id) return;
+        window.clearTimeout(pending.timeout);
+        this.pending = null;
+        if (data.ok) pending.resolve(data);
+        else pending.reject(new Error(data.error ?? "Physical worker failed"));
+      };
+      this.worker.onerror = event => this.fail(new Error(event.message || "Physical model worker failed to load"));
+      let accepted = 0;
+      for (const { index, frame } of prepared) {
+        if (this.disposed || this.failed) return;
+        const reply = await this.send("reference", frame, index);
+        this.debug.set("reference " + index, reply.diagnostics);
+        if ((reply.diagnostics as { accepted?: boolean } | undefined)?.accepted) accepted++;
+      }
+      if (!accepted) throw new Error("No usable foreground feature references.");
     })();
     return this.preparing;
   }
@@ -276,7 +287,7 @@ export class PhysicalObjectFallback {
   private async scan(epoch: number) {
     this.scanBusy = true;
     try {
-      await this.prepare();
+      await this.prepareReferences();
       if (!this.enabled || this.epoch !== epoch || this.failed || this.disposed) return;
       const frame = this.frame();
       this.debug.set("state", "scanning");
@@ -354,8 +365,10 @@ export class PhysicalObjectFallback {
       this.nextTrack = now + TRACK_INTERVAL;
       try {
         const current = this.frame();
+        // Flow only uses grayscale, never retain full RGBA history.
+        current.rgba = new ArrayBuffer(0);
         this.history.push(current);
-        while (this.history.length && now - this.history[0].time > MAX_MATCH_AGE) this.history.shift();
+        while (this.history.length && (now - this.history[0].time > MAX_MATCH_AGE || this.history.length > 32)) this.history.shift();
         if (this.pose && this.previous) {
           const tracked = follow(this.previous, current, this.pose);
           if (!tracked || now - this.confirmedAt > MAX_TRACK_AGE) {

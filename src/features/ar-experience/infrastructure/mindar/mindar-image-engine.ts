@@ -227,7 +227,7 @@ export class MindArImageEngine implements ArEngine {
       }
 
       this.started = true;
-      if (targets.some(target => target.targetImageUrl)) {
+      if (params.get("tracking") !== "planar" && targets.some(target => target.targetImageUrl)) {
         this.physicalFallback = new PhysicalObjectFallback(cameraVideo, renderer.domElement, scene, camera, targets, callbacks);
         if (!this.visibleTargets.size) this.physicalFallback.resume();
       }

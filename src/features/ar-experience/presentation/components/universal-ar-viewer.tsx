@@ -9,6 +9,7 @@ import { ArLanguageSwitcher } from "@/components/everie-ar/ar-language-switcher"
 import { useLanguage } from "@/context/LanguageContext";
 import { Button } from "@/components/atoms/button";
 import type { ArOverlay } from "@/features/ar-experience/domain/ar-experience";
+import { browserTrackingMode, type TrackingMode } from "@/features/ar-experience/domain/tracking-mode";
 import { useArExperience } from "@/features/ar-experience/presentation/hooks/use-ar-experience";
 import { compileMindTargetImages } from "@/features/artwork/presentation/lib/compile-mind-target";
 import { collectArtwork, getCurrentCollectionUser } from "@/features/collection/infrastructure/local/collection-repository";
@@ -32,6 +33,8 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
   const activeArtworkRef = useRef<string | null>(null);
   const collapseButtonRef = useRef<HTMLButtonElement>(null);
   const expandButtonRef = useRef<HTMLButtonElement>(null);
+  const [mode, setMode] = useState<TrackingMode | null>(null);
+  useEffect(() => { setMode(browserTrackingMode()); }, []);
   const [attempt, setAttempt] = useState(0);
   const [targetBundle, setTargetBundle] = useState<string | null>(null);
   const [compileProgress, setCompileProgress] = useState(0);
@@ -42,7 +45,7 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
   const [collectionError, setCollectionError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!artworks.length) return;
+    if (!artworks.length || !mode || mode === "physical") return;
     let active = true;
     let objectUrl: string | null = null;
 
@@ -60,7 +63,8 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [artworks, attempt]);
+  }, [artworks, attempt, mode]);
+  const ready = mode === "physical" || Boolean(targetBundle);
 
   const onRecognized = useCallback((index: number) => {
     const artwork = artworks[index];
@@ -115,7 +119,7 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
 
   const startScanner = () => {
     const container = containerRef.current;
-    if (targetBundle && container) void start(container);
+    if (ready && container) void start(container);
   };
 
   const retryPreparation = () => {
@@ -151,6 +155,7 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
             <p className="mx-auto mt-5 max-w-sm text-sm leading-6 text-white/52">
               {t("ar.scanner.description")}
             </p>
+            <a href={mode === "physical" ? "?tracking=planar" : "?tracking=physical"} className="mt-3 inline-block text-xs text-amber-200 underline">{mode === "physical" ? (language === "vi" ? "Chuyển sang quét ảnh phẳng" : "Switch to image scanning") : (language === "vi" ? "Chuyển sang quét vật thật" : "Switch to object scanning")}</a>
 
             {artworks.length === 0 ? (
               <p className="mt-8 text-sm text-white/50">{t("ar.scanner.noWorks")}</p>
@@ -168,12 +173,12 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
                 </p>
                 <Button
                   type="button"
-                  disabled={!targetBundle}
+                  disabled={!ready}
                   onClick={startScanner}
                   className="mt-6 h-12 rounded-[5px] bg-white px-7 text-xs font-semibold uppercase tracking-[0.12em] text-black hover:bg-amber-100 disabled:bg-white/10 disabled:text-white/40"
                 >
-                  {!targetBundle ? <LoaderCircle className="size-4 animate-spin" /> : <Camera className="size-4" />}
-                  {!targetBundle ? t("ar.scanner.preparing", { progress: compileProgress }) : t("ar.scanner.openCamera")}
+                  {!ready ? <LoaderCircle className="size-4 animate-spin" /> : <Camera className="size-4" />}
+                  {!ready ? t("ar.scanner.preparing", { progress: compileProgress }) : t("ar.scanner.openCamera")}
                 </Button>
               </>
             )}

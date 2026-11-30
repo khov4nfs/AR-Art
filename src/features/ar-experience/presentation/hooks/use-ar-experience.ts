@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { browserTrackingMode } from "@/features/ar-experience/domain/tracking-mode";
 import { ArSession } from "@/features/ar-experience/application/use-cases/create-ar-session";
 import type {
   ArExperienceConfig,
@@ -149,6 +150,7 @@ export function useArExperience(config: ArExperienceConfig, onRecognized?: (inde
     useState<CameraPermissionIssue>(null);
 
   useEffect(() => {
+    if (browserTrackingMode() === "physical") return;
     runtimePromiseRef.current = preloadMindArRuntime();
     runtimePromiseRef.current.catch(() => undefined);
   }, []);
@@ -170,6 +172,8 @@ export function useArExperience(config: ArExperienceConfig, onRecognized?: (inde
         // show a permission prompt, so requestCameraPermission has a timeout.
         permissionStream = await requestCameraPermission();
 
+        const mode = browserTrackingMode();
+        if (mode !== "physical") {
         const runtimePromise =
           runtimePromiseRef.current ?? preloadMindArRuntime();
         runtimePromiseRef.current = runtimePromise;
@@ -179,6 +183,7 @@ export function useArExperience(config: ArExperienceConfig, onRecognized?: (inde
           RUNTIME_TIMEOUT_MS,
           "The AR engine took too long to load on Safari. Reload the page and try again.",
         );
+        }
 
         releaseStream(permissionStream);
         permissionStream = null;
@@ -187,7 +192,10 @@ export function useArExperience(config: ArExperienceConfig, onRecognized?: (inde
           window.setTimeout(resolve, IOS_CAMERA_RELEASE_DELAY_MS);
         });
 
-        const session = new ArSession(new MindArImageEngine());
+        const engine = mode === "physical"
+          ? new (await import("@/features/ar-experience/infrastructure/physical/physical-camera-engine")).PhysicalCameraEngine()
+          : new MindArImageEngine();
+        const session = new ArSession(engine);
         sessionRef.current = session;
 
         await session.start(container, config, {

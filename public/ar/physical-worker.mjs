@@ -37,10 +37,18 @@ async function features(frame) {
     pixels[c * SIDE * SIDE + p] = (rgba[p * 4 + c] / 255 - means[c]) / stds[c];
   }
   report("inference");
-  const result = await model({ pixel_values: new Tensor("float32", pixels, [1, 3, SIDE, SIDE]) });
-  const output = result.last_hidden_state;
-  if (!output) throw new Error("DINO model did not return patch descriptors");
-  return normalizedPatches(output.data, output.dims, frame.rect);
+  const input = new Tensor("float32", pixels, [1, 3, SIDE, SIDE]);
+  let result;
+  try {
+    result = await model({ pixel_values: input });
+    const output = result.last_hidden_state;
+    if (!output) throw new Error("DINO model did not return patch descriptors");
+    return normalizedPatches(output.data, output.dims, frame.rect);
+  } finally {
+    // normalizedPatches copies the descriptors; release ONNX tensor handles.
+    for (const tensor of new Set(Object.values(result ?? {}))) tensor?.dispose?.();
+    input.dispose?.();
+  }
 }
 
 self.onmessage = async ({ data }) => {
