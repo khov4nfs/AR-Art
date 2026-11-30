@@ -39,6 +39,7 @@ docs
 scripts/*
 !scripts/postinstall.mjs
 !scripts/prepare-ar-assets.mjs
+!scripts/backfill-ar-foreground.mjs
 
 # Download and verify public model resources inside the build, not from host state.
 public/ar/assets/

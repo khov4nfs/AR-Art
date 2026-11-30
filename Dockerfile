@@ -47,6 +47,8 @@ COPY --from=dependencies /app/node_modules ./node_modules
 COPY . .
 
 ENV NODE_ENV=production
+ARG NEXT_PUBLIC_SITE_URL
+ENV NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL}
 
 # Next.js collects completely anonymous telemetry data about general usage.
 # Learn more here: https://nextjs.org/telemetry
@@ -75,6 +77,19 @@ RUN --mount=type=cache,target=/root/.cache/everie-ar \
 # Clean the builder output before the runner copies it, not in the runner.
 RUN rm -rf /app/data /app/.next/standalone/data && mkdir -p /app/data /app/.next/standalone/data
 
+# Optional maintenance image: isolate legacy foreground generation from web.
+FROM node:${NODE_VERSION} AS foreground-preparer
+WORKDIR /app
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+COPY --from=dependencies /app/node_modules ./node_modules
+COPY --from=builder /app/public/ar ./public/ar
+COPY scripts/backfill-ar-foreground.mjs ./scripts/backfill-ar-foreground.mjs
+RUN node node_modules/playwright/cli.js install --with-deps chromium \
+    && mkdir -p data public/uploads && chown -R node:node data public/uploads \
+    && rm -rf /var/lib/apt/lists/*
+USER node
+ENTRYPOINT ["node", "scripts/backfill-ar-foreground.mjs"]
+
 # ============================================
 # Stage 3: Run Next.js application
 # ============================================
@@ -83,6 +98,8 @@ FROM node:${NODE_VERSION} AS runner
 
 # Video alpha conversion runs ffmpeg/ffprobe on the server.
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && ffmpeg -version >/dev/null && ffprobe -version >/dev/null \
+    && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264 \
     && rm -rf /var/lib/apt/lists/*
 
 # Set working directory

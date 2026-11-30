@@ -174,6 +174,23 @@ trap restore_on_failure ERR
 
 echo "Building the integrated EVERIE + AR image (GLB pipeline unchanged)..."
 "${COMPOSE[@]}" build web
+
+# Build/run the offline maintenance image only if published masks are missing.
+# Do not expose credentials or allow a browser to reach the network. The
+# registry mount is read-only; the backfill creates only missing media.
+missing="$(node --input-type=module -e '
+  import { legacyJobs } from "./scripts/backfill-ar-foreground.mjs";
+  const jobs = await legacyJobs(process.cwd(), { dataDir:process.argv[1], uploadDir:process.argv[2] });
+  console.log(jobs.length);
+' "$DATA_DIR" "$UPLOAD_DIR")"
+if [[ "$missing" =~ ^[0-9]+$ && "$missing" != 0 ]]; then
+  echo "Preparing $missing legacy foreground reference(s) in an isolated maintenance image..."
+  docker build --target foreground-preparer --build-arg "NEXT_PUBLIC_SITE_URL=$SITE_URL" -t everievn-foreground:local "$ROOT"
+  docker run --rm --network none --shm-size=256m \
+    --mount "type=bind,source=$DATA_DIR,target=/app/data,readonly" \
+    --mount "type=bind,source=$UPLOAD_DIR,target=/app/public/uploads" \
+    everievn-foreground:local
+fi
 UPGRADE_STARTED=1
 "${COMPOSE[@]}" up -d --no-deps --force-recreate --wait --wait-timeout 180 web
 smoke

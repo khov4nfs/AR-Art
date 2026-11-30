@@ -19,12 +19,12 @@ async function statOrNull(path) {
   try { return await lstat(path); } catch (e) { if(e.code==="ENOENT") return null; throw e; }
 }
 
-export async function legacyJobs(root) {
+export async function legacyJobs(root, { dataDir = join(root,"data"), uploadDir = join(root,"public/uploads") } = {}) {
   let registry;
-  try { registry = JSON.parse(await readFile(join(root,"data/ar-artworks.json"),"utf8")); }
+  try { registry = JSON.parse(await readFile(join(dataDir,"ar-artworks.json"),"utf8")); }
   catch(e) { if(e.code==="ENOENT") return []; throw e; }
   if(registry?.schemaVersion!==1 || !Array.isArray(registry.artworks)) throw new Error("Unrecognized AR registry.");
-  const media=join(root,"public/uploads/ar");
+  const media=join(uploadDir,"ar");
   const jobs=[];
   for(const artwork of registry.artworks) {
     if(artwork.status!=="published" || artwork.arConfig?.foregroundPath) continue;

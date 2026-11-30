@@ -57,6 +57,40 @@ HUNYUAN3D_API_URL is configured. There are no new GLB processing steps.
 The application origin is SITE_URL=https://everievn.com. The runtime
 CSRF checks expect this HTTPS origin. COOKIE_SECURE must not be false.
 
+## One-command production deployment
+
+From the updated source checkout or extracted release ZIP on the **existing**
+EVERIE VPS, run:
+
+~~~bash
+sudo bash deploy/setup-server.sh
+~~~
+
+This uses https://everievn.com with Secure cookies, binds the web container
+to 0.0.0.0:3000 inside the existing vms_edge network, and publishes no new
+host port. It installs missing host prerequisites from configured trusted
+Debian/Ubuntu apt repositories, uses a checksum-verified temporary Node
+binary if host Node is older than 22, and invokes the existing safe deploy
+pipeline. Docker installs locked npm dependencies, native runtime libraries,
+FFmpeg/FFprobe, DINOv2, SlimSAM, ONNX and WASM. Only if legacy masks are
+missing, an isolated non-networked maintenance container with Chromium
+and its system libraries generates them using a read-only registry mount.
+The previous web remains running during build/preparation. Use a low-write
+maintenance window; existing backup semantics are unchanged.
+
+A real existing production CMS, original SESSION_SECRET and private
+deploy/.env (mode 600) are required. For source ZIP upgrades point to the
+existing env with `sudo env EVERIE_ENV_FILE=/absolute/path/to/existing.env bash deploy/setup-server.sh`.
+The script never creates demo users, changes DNS, TLS, proxy or firewall,
+replaces an existing Docker installation, or removes volumes. Existing
+HTTPS proxy and network must already route the domain to everievn-web:3000.
+If Docker Compose/Buildx packages are unavailable, configure the appropriate
+official Docker apt repository first. A clean VPS without production data
+and a proxy needs separate authorized provisioning. Optional SMTP and
+Hunyuan3D services still require their actual configuration.
+Run the same command with `--check` to install prerequisites and preflight
+without building or switching containers.
+
 ## Deploy, verify and roll back
 
 Run from the repository root on the production VPS:
