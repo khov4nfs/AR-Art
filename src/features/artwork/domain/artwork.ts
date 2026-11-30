@@ -36,6 +36,7 @@ export interface ArtworkSpatialLayerConfig {
 }
 
 export interface ArtworkArConfig {
+  foregroundPath?: string;
   targetAspectRatio?: number;
   thresholdLow?: number;
   thresholdHigh?: number;
@@ -119,7 +120,8 @@ export interface ArtworkUploadSession {
   bucket: string;
   uploads: {
     targetImage: SignedUploadSlot;
-    targetMind: SignedUploadSlot;
+    targetMind?: SignedUploadSlot;
+    foreground?: SignedUploadSlot;
     overlay?: SignedUploadSlot;
     spatialLayers: SpatialLayerUploadSlot[];
   };

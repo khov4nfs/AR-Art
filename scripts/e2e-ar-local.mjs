@@ -42,14 +42,17 @@ console.log("AR_LOGIN_REMOVED", removedArLogin.status);
 // The server receives the same language cookie as the storefront; public AR
 // views and both homepage AR buttons render the matching locale.
 for (const [locale, homeText, scannerText, galleryText] of [
-  ["vi", "Mở camera AR", "Quét ảnh để xem AR.", "Thư viện"],
-  ["en", "Open AR camera", "Scan an image to see AR.", "Gallery"],
+  ["vi", "Mở camera AR", "Quét sản phẩm để xem AR.", "Thư viện"],
+  ["en", "Open AR camera", "Scan a product to see AR.", "Gallery"],
 ]) {
   for (const [route, text] of [["/", homeText], ["/ar", scannerText], ["/gallery", galleryText]]) {
     const res = await fetch(base + route, { headers: { cookie: `hanoia_language=${locale}` } });
     assert.equal(res.status, 200, `${route}: ${locale}`);
     const html = await res.text();
     assert.ok(html.includes(text), `Expected ${text} on ${route} for ${locale}`);
+    if (route === "/ar") {
+      assert.ok(!html.includes('href="?tracking=physical"') && !html.includes('href="?tracking=planar"'), "Scanner must not expose separate modes");
+    }
     if (route === "/gallery") {
       // Gallery must reuse the SAME header/menu/footer as the EVERIE homepage.
       for (const href of ["/classic", "/themed", "/bespoke", "/heritage"]) {

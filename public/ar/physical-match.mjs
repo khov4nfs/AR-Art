@@ -26,24 +26,47 @@ export function normalizedPatches(data, dimensions, rect) {
   return patches;
 }
 
-// Reject patches resembling the border background. This is an automatic
-// foreground heuristic, not a segmentation model. No additional photo needed.
-export function foregroundPatches(patches, rect) {
+// Model multiple background appearances independently: a wall and a tabletop
+// can be very different. A single averaged border descriptor treats both as
+// foreground. Require several similar border samples to reject a patch; one
+// accidental border sample of the object must not erase the whole subject.
+export function foregroundPatches(patches, rect, diagnostics = {}) {
   const border = patches.filter(p => Math.min(
     (p.x - rect.x) / rect.w, (rect.x + rect.w - p.x) / rect.w,
     (p.y - rect.y) / rect.h, (rect.y + rect.h - p.y) / rect.h,
   ) < 0.13);
+  diagnostics.borderPatches = border.length;
   if (border.length < 4) return [];
-  const mean = new Float32Array(border[0].vector.length);
-  for (const p of border) for (let i = 0; i < mean.length; i++) mean[i] += p.vector[i];
-  const norm = Math.sqrt(dot(mean, mean));
-  if (norm < 1e-8) return [];
-  for (let i = 0; i < mean.length; i++) mean[i] /= norm;
-  return patches.filter(p => !border.includes(p))
-    .map(p => ({ ...p, contrast: 1 - dot(p.vector, mean) }))
-    .filter(p => p.contrast > 0.12)
-    .sort((a, b) => b.contrast - a.contrast)
-    .slice(0, 96);
+  const inner = patches.filter(p => !border.includes(p));
+  const ranked = inner.map(p => {
+    let first = -1, second = -1, third = -1;
+    for (const background of border) {
+      const s = dot(p.vector, background.vector);
+      if (s > first) { third = second; second = first; first = s; }
+      else if (s > second) { third = second; second = s; }
+      else if (s > third) third = s;
+    }
+    return { ...p, contrast: 1 - third };
+  }).filter(p => p.contrast > 0.12);
+  diagnostics.backgroundRejected = inner.length - ranked.length;
+  // Round-robin spatial cells, so a highly textured single region cannot use
+  // the entire descriptor budget. Preserve the original image coordinates.
+  const cells = Array.from({ length: 16 }, () => []);
+  for (const p of ranked.sort((a, b) => b.contrast - a.contrast)) {
+    const x = Math.min(3, Math.max(0, Math.floor((p.x - rect.x) / rect.w * 4)));
+    const y = Math.min(3, Math.max(0, Math.floor((p.y - rect.y) / rect.h * 4)));
+    cells[y * 4 + x].push(p);
+  }
+  const result = [];
+  for (let i = 0; result.length < 96; i++) {
+    let found = false;
+    for (const cell of cells) {
+      if (cell[i] && result.length < 96) { result.push(cell[i]); found = true; }
+    }
+    if (!found) break;
+  }
+  diagnostics.foregroundPatches = result.length;
+  return result;
 }
 
 function poseFromPair(p, q) {
@@ -78,8 +101,22 @@ function refine(points) {
   return { a, b, tx: t.x - a * f.x + b * f.y, ty: t.y - b * f.x - a * f.y };
 }
 
-export function fitPhysicalPose(pairs, rect) {
-  if (pairs.length < MIN_INLIERS) return null;
+// Coverage must be measured against the available foreground features, not
+// the photograph's empty margins. Preserve a two-grid-step spatial floor
+// and the original reference rectangle for the AR pose and overlay.
+function foregroundCoverage(patches, rect) {
+  if (!patches || patches.length < MIN_INLIERS) return rect;
+  const xs = patches.map(p => p.x), ys = patches.map(p => p.y);
+  return {
+    w: Math.min(rect.w, Math.max(0, Math.max(...xs) - Math.min(...xs)) + 1 / GRID),
+    h: Math.min(rect.h, Math.max(0, Math.max(...ys) - Math.min(...ys)) + 1 / GRID),
+  };
+}
+
+export function fitPhysicalPose(pairs, rect, stats = {}, foreground) {
+  stats.pairs = pairs.length;
+  const reject = reason => { stats.reason = reason; return null; };
+  if (pairs.length < MIN_INLIERS) return reject("too_few_pairs");
   let best = [];
   for (let i = 0; i < pairs.length; i++) for (let j = i + 1; j < pairs.length; j++) {
     const model = poseFromPair(pairs[i], pairs[j]);
@@ -87,32 +124,59 @@ export function fitPhysicalPose(pairs, rect) {
     const inliers = pairs.filter(p => residual(p, model) < ERROR);
     if (inliers.length > best.length) best = inliers;
   }
-  if (best.length < MIN_INLIERS || best.length / pairs.length < 0.55) return null;
+  stats.inliers = best.length;
+  if (best.length < MIN_INLIERS || best.length / pairs.length < 0.55) return reject("geometry_consensus");
   const model = refine(best);
-  if (!model) return null;
+  if (!model) return reject("degenerate_pose");
   best = best.filter(p => residual(p, model) < ERROR);
-  if (best.length < MIN_INLIERS || best.length / pairs.length < 0.55) return null;
+  stats.inliers = best.length;
+  if (best.length < MIN_INLIERS || best.length / pairs.length < 0.55) return reject("refined_consensus");
   const xs = best.map(p => p.from.x), ys = best.map(p => p.from.y);
-  // Reject a single isolated patch or a thin horizontal strip.
-  if (Math.max(...xs) - Math.min(...xs) < rect.w * 0.20 ||
-      Math.max(...ys) - Math.min(...ys) < rect.h * 0.28) return null;
+  // Reject a single isolated patch or a thin horizontal strip. Only use
+  // foreground-relative coverage for masked object correspondences.
+  const coverage = foregroundCoverage(foreground, rect);
+  const minW = Math.min(rect.w * .20, Math.max(2 / GRID - 1e-6, coverage.w * .20));
+  const minH = Math.min(rect.h * .28, Math.max(2 / GRID - 1e-6, coverage.h * .28));
+  const spanW = Math.max(...xs) - Math.min(...xs);
+  const spanH = Math.max(...ys) - Math.min(...ys);
+  stats.coverage = { spanW, spanH, minW, minH };
+  if (spanW < minW || spanH < minH) return reject("coverage");
+  // If relaxing the image-relative requirement, insist on actual 2D
+  // support instead of accepting a line of repeated label features.
+  if (foreground && (spanW < rect.w * .20 || spanH < rect.h * .28)) {
+    const mx = xs.reduce((s,x)=>s+x,0)/xs.length;
+    const my = ys.reduce((s,y)=>s+y,0)/ys.length;
+    let xx=0, yy=0, xy=0;
+    for (const p of best) {
+      const x=(p.from.x-mx)/spanW, y=(p.from.y-my)/spanH;
+      xx+=x*x; yy+=y*y; xy+=x*y;
+    }
+    if (xx*yy-xy*xy < .05*xx*yy) return reject("foreground_collinear");
+  }
   const scale = Math.hypot(model.a, model.b);
   const angle = Math.atan2(model.b, model.a);
-  if (scale < 0.35 || scale > 2.6 || Math.abs(angle) > Math.PI / 3) return null;
+  if (scale < 0.35 || scale > 2.6 || Math.abs(angle) > Math.PI / 3) return reject("scale_or_roll");
   const x = rect.x + rect.w / 2, y = rect.y + rect.h / 2;
   const center = { x: model.a * x - model.b * y + model.tx, y: model.b * x + model.a * y + model.ty };
-  if (center.x < 0 || center.x > 1 || center.y < 0 || center.y > 1) return null;
+  if (center.x < 0 || center.x > 1 || center.y < 0 || center.y > 1) return reject("center_outside_frame");
   const score = best.reduce((sum, p) => sum + p.score, 0) / best.length;
+  stats.reason = "matched";
+  stats.score = score * Math.min(1, best.length / 16);
   return { ...center, width: rect.w * scale, angle, score: score * Math.min(1, best.length / 16),
     referenceRect: rect, points: best.map(p => p.to),
     pairs: best.map(p => ({ from: { x: p.from.x, y: p.from.y }, to: p.to })) };
 }
 
-export function matchPhysicalReference(reference, frame) {
+export function matchPhysicalReference(reference, frame, stats = {}, scene = false) {
   const refs = reference.patches;
   const pairs = [];
-  if (refs.length < MIN_INLIERS || frame.length < MIN_INLIERS) return null;
-  const similarity = refs.map(r => frame.map(f => dot(r.vector, f.vector)));
+  stats.referencePatches = refs.length;
+  stats.framePatches = frame.length;
+  stats.pairs = 0;
+  stats.inliers = 0;
+  if (refs.length < MIN_INLIERS || frame.length < MIN_INLIERS) { stats.reason = "too_few_patches"; return null; }
+  const similarity = refs.map(r => frame.map(f => Math.max(dot(r.vector, f.vector),
+    r.contextVector ? dot(r.contextVector, f.vector) : -1)));
   const reverse = frame.map((_, j) => similarity.reduce((best, row, i) => row[j] > similarity[best][j] ? i : best, 0));
   for (let i = 0; i < refs.length; i++) {
     const row = similarity[i];
@@ -122,16 +186,45 @@ export function matchPhysicalReference(reference, frame) {
     if (row[j] - second < 0.025) continue;
     pairs.push({ from: refs[i], to: { x: frame[j].x, y: frame[j].y }, score: row[j] });
   }
-  return fitPhysicalPose(pairs, reference.rect);
+  stats.bestCosine = Math.max(...similarity.map(row => Math.max(...row)));
+  if (!scene) return fitPhysicalPose(pairs, reference.rect, stats, reference.patches);
+  // Full-image context is only a second matching strategy, never an
+  // independent background target. Bound geometry work and require an
+  // internally consistent set of object points even on a printed image.
+  const ranked = pairs.sort((a,b) => Number(Boolean(b.from.foreground)) - Number(Boolean(a.from.foreground)) || b.score - a.score).slice(0, 96);
+  if (ranked.length < 12) { stats.reason = "too_few_scene_pairs"; return null; }
+  const scenePose = fitPhysicalPose(ranked, reference.rect, stats);
+  if (!scenePose || scenePose.score < .65 || scenePose.pairs.length < 12) { stats.reason = "scene_geometry"; return null; }
+  const accepted = new Set(scenePose.pairs.map(p => p.from.x + ":" + p.from.y));
+  const objectPairs = ranked.filter(p => p.from.foreground && accepted.has(p.from.x + ":" + p.from.y));
+  stats.objectInliers = objectPairs.length;
+  const foregroundPose = fitPhysicalPose(objectPairs, reference.rect, {}, refs.filter(p => p.foreground));
+  if (!foregroundPose) { stats.reason = "scene_without_object_support"; return null; }
+  stats.reason = "photo_with_object_support";
+  return foregroundPose;
 }
 
-export function choosePhysicalMatch(references, frame) {
+export function choosePhysicalMatch(references, frame, diagnostics = {}) {
+  diagnostics.references = [];
   const matches = references.map(ref => {
-    const match = matchPhysicalReference(ref, frame);
-    return match && { ...match, index: ref.index };
+    const stats = { index: ref.index };
+    const object = matchPhysicalReference(ref, frame, stats);
+    let match = object;
+    let strategy = "object";
+    if ((!object || object.score < .43) && ref.scenePatches?.length) {
+      const photoStats = {};
+      stats.photo = photoStats;
+      const photo = matchPhysicalReference({ ...ref, patches: ref.scenePatches }, frame, photoStats, true);
+      if (photo && (!object || photo.score > object.score)) { match = photo; strategy = "photo"; }
+    }
+    stats.strategy = strategy;
+    diagnostics.references.push(stats);
+    return match && { ...match, index: ref.index, strategy };
   }).filter(Boolean).sort((a, b) => b.score - a.score);
-  if (!matches.length || matches[0].score < 0.43) return null;
+  diagnostics.bestScore = matches[0]?.score ?? 0;
+  if (!matches.length || matches[0].score < 0.43) { diagnostics.reason = matches.length ? "low_score" : "no_geometric_match"; return null; }
   // Never choose a product where two catalog entries match almost equally.
-  if (matches[1] && matches[0].score - matches[1].score < 0.075) return null;
+  if (matches[1] && matches[0].score - matches[1].score < 0.075) { diagnostics.reason = "ambiguous_catalog"; return null; }
+  diagnostics.reason = "matched";
   return matches[0];
 }

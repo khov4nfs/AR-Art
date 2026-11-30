@@ -7,12 +7,7 @@ import type {
   ArExperienceConfig,
   ArExperienceStatus,
 } from "@/features/ar-experience/domain/ar-experience";
-import {
-  MindArImageEngine,
-  preloadMindArRuntime,
-} from "@/features/ar-experience/infrastructure/mindar/mindar-image-engine";
 
-const RUNTIME_TIMEOUT_MS = 15_000;
 const CAMERA_PERMISSION_TIMEOUT_MS = 8_000;
 const IOS_CAMERA_RELEASE_DELAY_MS = 180;
 
@@ -26,23 +21,6 @@ class CameraPermissionFlowError extends Error {
     super(message);
     this.name = "CameraPermissionFlowError";
   }
-}
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string) {
-  return new Promise<T>((resolve, reject) => {
-    const timeout = window.setTimeout(() => reject(new Error(message)), timeoutMs);
-
-    promise.then(
-      (value) => {
-        window.clearTimeout(timeout);
-        resolve(value);
-      },
-      (cause) => {
-        window.clearTimeout(timeout);
-        reject(cause);
-      },
-    );
-  });
 }
 
 function describeCameraError(cause: unknown) {
@@ -69,7 +47,7 @@ function releaseStream(stream: MediaStream | null) {
   stream?.getTracks().forEach((track) => track.stop());
 }
 
-function requestCameraPermission() {
+function requestCameraPermission(lowMemory = false) {
   if (!window.isSecureContext) {
     return Promise.reject(new Error("Camera access requires HTTPS."));
   }
@@ -101,6 +79,7 @@ function requestCameraPermission() {
         audio: false,
         video: {
           facingMode: { ideal: "environment" },
+          ...(lowMemory ? { width: { ideal: 640, max: 960 }, height: { ideal: 480, max: 960 }, frameRate: { ideal: 24, max: 30 } } : {}),
         },
       })
       .then((stream) => {
@@ -142,22 +121,19 @@ export function useArExperience(config: ArExperienceConfig, onRecognized?: (inde
   useEffect(() => { recognizedRef.current = onRecognized; }, [onRecognized]);
   const sessionRef = useRef<ArSession | null>(null);
   const startInFlightRef = useRef(false);
-  const runtimePromiseRef = useRef<Promise<void> | null>(null);
+  const generationRef = useRef(0);
   const [status, setStatus] = useState<ArExperienceStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [cameraPermissionIssue, setCameraPermissionIssue] =
     useState<CameraPermissionIssue>(null);
-
-  useEffect(() => {
-    runtimePromiseRef.current = preloadMindArRuntime();
-    runtimePromiseRef.current.catch(() => undefined);
-  }, []);
 
   const start = useCallback(
     async (container: HTMLElement) => {
       if (startInFlightRef.current) return;
 
       startInFlightRef.current = true;
+      const generation = ++generationRef.current;
+      const cancelled = () => generation !== generationRef.current;
       setError(null);
       setCameraPermissionIssue(null);
       setStatus("starting");
@@ -168,17 +144,8 @@ export function useArExperience(config: ArExperienceConfig, onRecognized?: (inde
         // Keep the first browser request tied to the explicit user gesture.
         // On older iOS Safari versions this may reject immediately or never
         // show a permission prompt, so requestCameraPermission has a timeout.
-        permissionStream = await requestCameraPermission();
-
-        const runtimePromise =
-          runtimePromiseRef.current ?? preloadMindArRuntime();
-        runtimePromiseRef.current = runtimePromise;
-
-        await withTimeout(
-          runtimePromise,
-          RUNTIME_TIMEOUT_MS,
-          "The AR engine took too long to load on Safari. Reload the page and try again.",
-        );
+        permissionStream = await requestCameraPermission(true);
+        if (cancelled()) { releaseStream(permissionStream); return; }
 
         releaseStream(permissionStream);
         permissionStream = null;
@@ -187,17 +154,23 @@ export function useArExperience(config: ArExperienceConfig, onRecognized?: (inde
           window.setTimeout(resolve, IOS_CAMERA_RELEASE_DELAY_MS);
         });
 
-        const session = new ArSession(new MindArImageEngine());
+        if (cancelled()) return;
+        const { PhysicalCameraEngine } = await import("@/features/ar-experience/infrastructure/physical/physical-camera-engine");
+        const engine = new PhysicalCameraEngine();
+        if (cancelled()) { await engine.stop(); return; }
+        const session = new ArSession(engine);
         sessionRef.current = session;
 
         await session.start(container, config, {
-          onScanning: () => setStatus("scanning"),
+          onScanning: () => { if (!cancelled()) setStatus("scanning"); },
           onTargetFound: (index) => {
-          setStatus("found");
-          recognizedRef.current?.(index);
-        },
-          onTargetLost: () => setStatus("scanning"),
+            if (cancelled()) return;
+            setStatus("found");
+            recognizedRef.current?.(index);
+          },
+          onTargetLost: () => { if (!cancelled()) setStatus("scanning"); },
           onError: (arError) => {
+            if (cancelled()) return;
             setError(arError.message);
             setStatus("error");
           },
@@ -206,6 +179,7 @@ export function useArExperience(config: ArExperienceConfig, onRecognized?: (inde
         releaseStream(permissionStream);
         permissionStream = null;
 
+        if (cancelled()) return;
         if (cause instanceof CameraPermissionFlowError) {
           setCameraPermissionIssue(cause.code);
           setError(cause.message);
@@ -219,17 +193,29 @@ export function useArExperience(config: ArExperienceConfig, onRecognized?: (inde
 
         setStatus("error");
       } finally {
-        startInFlightRef.current = false;
+        if (!cancelled()) startInFlightRef.current = false;
       }
     },
     [config],
   );
 
   const stop = useCallback(async () => {
+    generationRef.current++;
+    startInFlightRef.current = false;
     const session = sessionRef.current;
     sessionRef.current = null;
     if (session) await session.stop();
     setStatus("idle");
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      generationRef.current++;
+      startInFlightRef.current = false;
+      const session = sessionRef.current;
+      sessionRef.current = null;
+      if (session) void session.stop();
+    };
   }, []);
 
   const dismissCameraPermissionHelp = useCallback(() => {

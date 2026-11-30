@@ -18,6 +18,7 @@ interface ImageUploadWithPreviewProps {
   aspectRatio?: "square" | "video" | "wide" | "auto";
   placeholderText?: string;
   className?: string;
+  accept?: string;
 }
 
 export default function ImageUploadWithPreview({
@@ -28,6 +29,7 @@ export default function ImageUploadWithPreview({
   aspectRatio = "video",
   placeholderText = "Chọn hoặc tải ảnh lên",
   className = "",
+  accept = "image/*,image/heic,image/heif,video/mp4,video/quicktime,video/webm,.mov,.heic,.heif",
 }: ImageUploadWithPreviewProps) {
   const [isUploading, setIsUploading] = useState(false);
   const [showUrlInput, setShowUrlInput] = useState(false);
@@ -56,8 +58,9 @@ export default function ImageUploadWithPreview({
     setError(null);
     setIsUploading(true);
 
-    const blobUrl = URL.createObjectURL(file);
-    setLocalPreview(blobUrl);
+    const isHeic = file.type === "image/heic" || file.type === "image/heif" || /\.(heic|heif)$/i.test(file.name);
+    const blobUrl = isHeic ? null : URL.createObjectURL(file);
+    if (blobUrl) setLocalPreview(blobUrl);
 
     try {
       const formData = new FormData();
@@ -75,12 +78,12 @@ export default function ImageUploadWithPreview({
 
       onChange(data.data.fileUrl);
       setLocalPreview(null);
-      URL.revokeObjectURL(blobUrl);
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Lỗi khi tải ảnh lên";
       setError(msg);
       setLocalPreview(null);
-      URL.revokeObjectURL(blobUrl);
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -153,7 +156,7 @@ export default function ImageUploadWithPreview({
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        accept={accept}
         className="hidden"
         onChange={(e) => {
           if (e.target.files && e.target.files[0]) {
@@ -167,19 +170,29 @@ export default function ImageUploadWithPreview({
           <div
             className={`relative flex w-full items-center justify-center bg-stone-950/60 ${aspectClass}`}
           >
-            <Image
-              src={previewSrc}
-              alt={label || "Preview"}
-              fill
-              className="object-contain p-2 transition-transform duration-300 group-hover:scale-105"
-              sizes="(max-width: 768px) 100vw, 400px"
-              unoptimized
-            />
+            {/\.(mov|mp4|webm)$/i.test(previewSrc) || previewSrc.startsWith("data:video/") || (fileInputRef.current?.files?.[0]?.type?.startsWith("video/") ?? false) ? (
+              <video
+                src={previewSrc}
+                controls
+                playsInline
+                preload="metadata"
+                className="h-full w-full object-contain p-2"
+              />
+            ) : (
+              <Image
+                src={previewSrc}
+                alt={label || "Preview"}
+                fill
+                className="object-contain p-2 transition-transform duration-300 group-hover:scale-105"
+                sizes="(max-width: 768px) 100vw, 400px"
+                unoptimized
+              />
+            )}
             {isUploading && (
               <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-black/70 backdrop-blur-sm">
                 <Loader2 className="h-6 w-6 animate-spin text-[#C5A880]" />
                 <span className="text-xs text-stone-300">
-                  Đang tải ảnh lên máy chủ...
+                  Đang tải lên máy chủ...
                 </span>
               </div>
             )}

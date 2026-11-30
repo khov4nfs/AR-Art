@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Camera, CheckCircle2, ChevronDown, ChevronUp, LoaderCircle, RotateCcw, ScanLine, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Camera, CheckCircle2, ChevronDown, ChevronUp, LoaderCircle, ScanLine, TriangleAlert } from "lucide-react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { BackLink } from "@/components/atoms/back-link";
 import { ArLanguageSwitcher } from "@/components/everie-ar/ar-language-switcher";
@@ -10,7 +10,6 @@ import { useLanguage } from "@/context/LanguageContext";
 import { Button } from "@/components/atoms/button";
 import type { ArOverlay } from "@/features/ar-experience/domain/ar-experience";
 import { useArExperience } from "@/features/ar-experience/presentation/hooks/use-ar-experience";
-import { compileMindTargetImages } from "@/features/artwork/presentation/lib/compile-mind-target";
 import { collectArtwork, getCurrentCollectionUser } from "@/features/collection/infrastructure/local/collection-repository";
 
 type ScannerArtwork = {
@@ -23,6 +22,7 @@ type ScannerArtwork = {
   overlay: ArOverlay;
 };
 
+
 type CollectionNote = "saved" | "sign-in" | "own" | "error" | null;
 
 export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) {
@@ -32,35 +32,10 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
   const activeArtworkRef = useRef<string | null>(null);
   const collapseButtonRef = useRef<HTMLButtonElement>(null);
   const expandButtonRef = useRef<HTMLButtonElement>(null);
-  const [attempt, setAttempt] = useState(0);
-  const [targetBundle, setTargetBundle] = useState<string | null>(null);
-  const [compileProgress, setCompileProgress] = useState(0);
-  const [compileError, setCompileError] = useState<string | null>(null);
   const [matched, setMatched] = useState<ScannerArtwork | null>(null);
   const [isSheetCollapsed, setIsSheetCollapsed] = useState(false);
   const [collectionNote, setCollectionNote] = useState<CollectionNote>(null);
   const [collectionError, setCollectionError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!artworks.length) return;
-    let active = true;
-    let objectUrl: string | null = null;
-
-    void compileMindTargetImages(artworks.map((artwork) => artwork.targetImageUrl), (progress) => {
-      if (active) setCompileProgress(progress);
-    }).then((blob) => {
-      objectUrl = URL.createObjectURL(blob);
-      if (active) setTargetBundle(objectUrl);
-      else URL.revokeObjectURL(objectUrl);
-    }).catch((cause: unknown) => {
-      if (active) setCompileError(cause instanceof Error ? cause.message : "Unable to prepare artwork targets.");
-    });
-
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [artworks, attempt]);
 
   const onRecognized = useCallback((index: number) => {
     const artwork = artworks[index];
@@ -97,9 +72,9 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
   }, [artworks]);
 
   const config = useMemo(() => ({
-    targetUrl: targetBundle ?? "",
+    targetUrl: "",
     targets: artworks.map((artwork, index) => ({ index, overlay: artwork.overlay, targetImageUrl: artwork.targetImageUrl })),
-  }), [artworks, targetBundle]);
+  }), [artworks]);
 
   const {
     status, error, cameraPermissionIssue, start, stop,
@@ -115,14 +90,7 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
 
   const startScanner = () => {
     const container = containerRef.current;
-    if (targetBundle && container) void start(container);
-  };
-
-  const retryPreparation = () => {
-    setCompileProgress(0);
-    setCompileError(null);
-    setTargetBundle(null);
-    setAttempt((value) => value + 1);
+    if (artworks.length && container) void start(container);
   };
 
   return (
@@ -154,13 +122,6 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
 
             {artworks.length === 0 ? (
               <p className="mt-8 text-sm text-white/50">{t("ar.scanner.noWorks")}</p>
-            ) : compileError ? (
-              <div className="mt-8 space-y-4">
-                <p role="alert" className="text-sm leading-6 text-rose-200/85">{language === "vi" ? t("ar.scanner.compileError") : compileError}</p>
-                <Button type="button" onClick={retryPreparation} className="h-12 bg-white px-6 text-black">
-                  <RotateCcw className="size-4" /> {t("ar.scanner.retryPrepare")}
-                </Button>
-              </div>
             ) : (
               <>
                 <p className="mt-7 text-xs text-white/36">
@@ -168,12 +129,11 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
                 </p>
                 <Button
                   type="button"
-                  disabled={!targetBundle}
                   onClick={startScanner}
                   className="mt-6 h-12 rounded-[5px] bg-white px-7 text-xs font-semibold uppercase tracking-[0.12em] text-black hover:bg-amber-100 disabled:bg-white/10 disabled:text-white/40"
                 >
-                  {!targetBundle ? <LoaderCircle className="size-4 animate-spin" /> : <Camera className="size-4" />}
-                  {!targetBundle ? t("ar.scanner.preparing", { progress: compileProgress }) : t("ar.scanner.openCamera")}
+                  <Camera className="size-4" />
+                  {t("ar.scanner.openCamera")}
                 </Button>
               </>
             )}
@@ -195,8 +155,9 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
       )}
 
       {status === "starting" && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/65">
-          <LoaderCircle className="size-8 animate-spin text-amber-200" aria-label={t("ar.scanner.starting")} />
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/65 px-6 text-center">
+          <LoaderCircle className="size-8 animate-spin text-amber-200" aria-hidden="true" />
+          <p role="status" className="text-sm text-white">{t("ar.scanner.starting")}</p>
         </div>
       )}
 

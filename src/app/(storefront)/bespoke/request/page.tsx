@@ -58,9 +58,9 @@ export default function BespokeRequestPage() {
     }
 
     const selected = Array.from(fileList).slice(0, remaining);
-    const invalidType = selected.find((file) => !file.type.startsWith("image/"));
+    const invalidType = selected.find((file) => !file.type.startsWith("image/") && !/\.(heic|heif)$/i.test(file.name));
     if (invalidType) {
-      setError("Chỉ nhận tệp ảnh (JPG, PNG, WEBP…).");
+      setError("Chỉ nhận tệp ảnh (JPG, PNG, WEBP, HEIC…).");
       return;
     }
     const tooLarge = selected.find((file) => file.size > MAX_FILE_BYTES);
@@ -341,7 +341,7 @@ export default function BespokeRequestPage() {
                       </span>
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/*,.heic,.heif"
                         multiple
                         disabled={uploading}
                         className="hidden"

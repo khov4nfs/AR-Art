@@ -62,8 +62,13 @@ export async function POST(request: Request) {
     try {
       await fs.writeFile(destination, bytes, { flag: "wx", mode: 0o644 });
     } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code === "EEXIST")
-        return NextResponse.json({ error: "This file was already uploaded." }, { status: 409 });
+      if ((cause as NodeJS.ErrnoException).code === "EEXIST") {
+        // An authenticated retry of the identical bytes is safe, including a lost HTTP response.
+        // Never overwrite an existing asset or accept different bytes for the same slot.
+        const existing = await fs.readFile(destination);
+        if (existing.equals(bytes)) return NextResponse.json({ uploaded: true, path: mediaPath }, { status: 200 });
+        return NextResponse.json({ error: "This file was already uploaded with different content." }, { status: 409 });
+      }
       throw cause;
     }
     return NextResponse.json({ uploaded: true, path: mediaPath }, { status: 201 });

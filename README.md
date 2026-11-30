@@ -25,6 +25,50 @@ data/                   # Dữ liệu lưu trữ JSON (cms-store.json)
 
 ## Hướng dẫn cài đặt và chạy dự án
 
+### Chạy trọn bộ local/demo bằng một lệnh
+
+Yêu cầu Node.js 22+, npm, Bash và kết nối Internet khi cache model chưa có.
+Từ thư mục repo (hoặc source ZIP đã giải nén):
+
+```bash
+COOKIE_SECURE=true HOSTNAME=127.0.0.1 PORT=3005 npm run setup:start
+```
+
+Lệnh cài dependencies từ lockfile, chạy postinstall trực tiếp (vì
+`.npmrc` tắt lifecycle hooks), kiểm tra FFmpeg/FFprobe và libx264,
+chuẩn bị tài nguyên AI, build và chạy Next.js production ở foreground.
+Mặc định bind 127.0.0.1:3005, secure cookie bật; Ctrl+C để dừng.
+Không ghi đè .env, session secret, CMS, AR registry hoặc uploads hiện có.
+Nếu sản phẩm AR cũ đã publish chưa có foreground.png, script chuẩn bị mask
+một lần trên máy host bằng Chromium headless và model SlimSAM đã tải.
+Chỉ tạo file còn thiếu, không sửa registry; nếu thất bại vẫn chạy server với
+fallback hiện tại. Chromium chỉ được tải khi có ảnh cũ cần xử lý.
+Linux thiếu thư viện Chromium: cài theo hướng dẫn Playwright của hệ điều hành.
+Có thể chạy riêng khi server đã dừng: `npm run ar:foreground -- --check`
+và `npm run ar:foreground` (cần Chromium đã cài).
+Nếu dùng Cloudflare Tunnel, đặt SITE_URL đúng URL HTTPS public hiện tại
+(ví dụ truyền biến môi trường khi chạy); script không tự tạo tunnel hay
+thay đổi cấu hình domain production. Với demo HTTP thuần, chỉ đặt
+COOKIE_SECURE=false khi thực sự cần và hiểu giới hạn bảo mật.
+
+Chỉ cài đặt và build, không chạy server: `npm run setup:start -- --build-only`.
+Sau khi build xong, chạy lại không cần cài/build: `HOSTNAME=127.0.0.1 PORT=3005 npm start`.
+Launcher dùng `.next/standalone/server.js` thay vì `next start`, liên kết
+`data`, `public` và `.next/static` về thư mục gốc (không sao chép model hoặc
+uploads). Nếu phát hiện dữ liệu standalone khác với dữ liệu gốc, launcher
+báo lỗi và giữ nguyên cả hai để tránh mất dữ liệu. Docker production vẫn
+chạy `node server.js` trong image với các volume hiện có.
+Không dùng lệnh này thay cho `deploy/production.sh` trên VPS production.
+
+Nếu npm báo EALLOWSCRIPTS khi gọi qua npm run, chạy trực tiếp:
+```bash
+env -u npm_config_allow_scripts -u NPM_CONFIG_ALLOW_SCRIPTS \
+  COOKIE_SECURE=true HOSTNAME=127.0.0.1 PORT=3005 bash scripts/setup-and-start.sh
+```
+Script tự loại bỏ hai biến allow-scripts được kế thừa trong tiến trình con
+trước khi cài dependencies. Không sửa .npmrc của người dùng; npm ci vẫn
+chạy với --ignore-scripts để giữ chính sách cài đặt an toàn. MindAR và native canvas không còn là dependencies.
+
 ### 1. Cài đặt dependencies
 ```bash
 npm install
@@ -57,7 +101,7 @@ operations. AR has no login route of its own; use the existing /login.
 | EVERIE CMS, users and orders | data/cms-store.json | /opt/everievn/data |
 | AR artworks, views and collections | data/ar-artworks.json | /opt/everievn/data |
 | EVERIE public media | public/uploads/ | /opt/everievn/public/uploads |
-| AR images, .mind, MP4/WebM and GLB files | public/uploads/ar/<artwork-uuid>/ | /opt/everievn/public/uploads |
+| AR images, foreground PNG, MP4/WebM, GLB and legacy .mind files | public/uploads/ar/<artwork-uuid>/ | /opt/everievn/public/uploads |
 
 **Do not place credentials, passwords, user collections or database JSON in
 public/**. Files under public/ are web-accessible; only intentionally public

@@ -39,18 +39,6 @@ function findSystemBinary(name) {
   return null;
 }
 
-async function ensureMindArPatch() {
-  const patchScript = join(root, "scripts", "patch-mindar-three.mjs");
-  if (existsSync(patchScript) && existsSync(join(root, "node_modules", "mind-ar"))) {
-    try {
-      console.log("[postinstall] Adapting MindAR color-space API for Three.js...");
-      await import("./patch-mindar-three.mjs");
-    } catch (err) {
-      console.warn("[postinstall] Note: MindAR patch check:", err.message);
-    }
-  }
-}
-
 async function ensureFfmpegTools() {
   mkdirSync(binDir, { recursive: true });
   const exeFfmpeg = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
@@ -106,7 +94,6 @@ async function ensureFfmpegTools() {
 }
 
 async function main() {
-  await ensureMindArPatch();
   await ensureFfmpegTools();
 }
 

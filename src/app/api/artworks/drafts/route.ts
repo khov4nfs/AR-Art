@@ -10,8 +10,8 @@ import {
 import { createArtworkServices } from "@/features/artwork/infrastructure/local/artwork-services";
 import { getRequestUser } from "@/features/auth/infrastructure/local/request-user";
 
-const imageExtensions = new Set(["jpg", "jpeg", "png", "webp"]);
-const videoExtensions = new Set(["mp4", "webm"]);
+const imageExtensions = new Set(["jpg", "jpeg", "png", "webp", "heic", "heif"]);
+const videoExtensions = new Set(["mp4", "webm", "mov"]);
 const spatialExtensions = new Set([...imageExtensions, ...videoExtensions, "glb"]);
 const arModes = new Set<ArtworkArMode>([
   "motion_extract",
@@ -185,13 +185,15 @@ export async function POST(request: Request) {
       title,
       artistName,
       description,
-      targetImageExtension: targetImageExtension as "jpg" | "jpeg" | "png" | "webp",
+      targetImageExtension: targetImageExtension as "jpg" | "jpeg" | "png" | "webp" | "heic" | "heif",
       targetImageHash,
+      hasForeground: body.hasForeground === true,
+      trackingEngine: body.trackingEngine === "object" ? "object" : undefined,
       targetAspectRatio,
       arMode,
       ...(arMode !== "spatial_layers"
         ? {
-            overlayExtension: overlayExtension as "mp4" | "webm",
+            overlayExtension: overlayExtension as "mp4" | "webm" | "mov",
             overlayAspectRatio: overlayAspectRatio!,
           }
         : {}),

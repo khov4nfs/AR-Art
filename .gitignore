@@ -79,3 +79,4 @@ connect.md
 
 # Ephemeral Docker build validation files.
 /.docker-handoff-config/
+.playwright-mcp

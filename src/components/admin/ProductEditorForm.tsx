@@ -876,7 +876,7 @@ export default function ProductEditorForm({
                     {aiBusy ? "Đang tạo mô hình (1–5 phút)…" : "Tạo 3D từ ảnh (AI, bản nháp)"}
                     <input
                       type="file"
-                      accept="image/jpeg,image/png,image/webp"
+                      accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif"
                       className="hidden"
                       disabled={aiBusy}
                       onChange={async (e) => {

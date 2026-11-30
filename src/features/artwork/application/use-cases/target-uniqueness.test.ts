@@ -200,3 +200,17 @@ test("rejects publishing when target image hash collides with another artwork", 
     /Each AR product requires a unique scan image/i,
   );
 });
+
+
+test("new object-only upload requires foreground but no MindAR file; legacy clients retain their contract", async () => {
+  const repository = createMockRepository();
+  const useCase = new CreateArtworkUploadSession(repository, createMockStorage(), "test-bucket");
+  const input = { ownerId:"owner",title:"Object",artistName:"Artist",description:"",targetImageExtension:"png" as const,targetAspectRatio:1,arMode:"spatial_layers" as const,spatialLayers:[] };
+  await assert.rejects(useCase.execute({...input,trackingEngine:"object"}), /Foreground reference/);
+  const session = await useCase.execute({...input,trackingEngine:"object",hasForeground:true});
+  assert.equal(session.uploads.targetMind,undefined);
+  assert.match(session.uploads.foreground?.path ?? "", /foreground\.png$/);
+  assert.equal((await repository.findById(session.artworkId))?.targetFilePath,"");
+  const legacy = await useCase.execute(input);
+  assert.match(legacy.uploads.targetMind?.path ?? "", /target\.mind$/);
+});

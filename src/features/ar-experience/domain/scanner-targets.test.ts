@@ -21,3 +21,8 @@ test("scanner ignores missing image assets and permits an empty catalog", () => 
   assert.deepEqual(selectScannerArtworks([]), []);
   assert.deepEqual(selectScannerArtworks([{ ...item("missing"), targetImageUrl: "" }]), []);
 });
+
+
+test("scanner accepts new object targets with no legacy MindAR file", () => {
+  assert.equal(selectScannerArtworks([{ ...item("object"), targetFileUrl: "" }]).length, 1);
+});

@@ -14,21 +14,30 @@ async function upload(slot: SignedUploadSlot, body: File | Blob, contentType: st
   });
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(payload?.error ?? "Upload failed.");
+    throw new Error(`${payload?.error ?? "Upload failed."} (HTTP ${response.status}; ${slot.path.split("/").at(-1)?.split(".").at(-1) ?? "asset"})`);
   }
 }
 
 export async function uploadArtworkAssets(
   session: ArtworkUploadSession,
-  input: { targetImage: File; targetMind: Blob; overlay?: File; spatialLayers: File[] },
+  input: { targetImage: File; targetMind?: Blob; foreground?: File; overlay?: File; spatialLayers: File[] },
   onStep: (step: number) => void,
 ) {
   let step = 1;
   onStep(step);
   await upload(session.uploads.targetImage, input.targetImage, input.targetImage.type);
 
-  onStep(++step);
-  await upload(session.uploads.targetMind, input.targetMind, "application/octet-stream");
+  if (session.uploads.targetMind) {
+    if (!input.targetMind) throw new Error("Legacy tracking file is missing; refresh the application before publishing.");
+    onStep(++step);
+    await upload(session.uploads.targetMind, input.targetMind, "application/octet-stream");
+  }
+
+  if (session.uploads.foreground) {
+    if (!input.foreground) throw new Error("Foreground reference is missing.");
+    onStep(++step);
+    await upload(session.uploads.foreground, input.foreground, "image/png");
+  }
 
   if (session.uploads.overlay) {
     if (!input.overlay) throw new Error("AR motion video is missing.");

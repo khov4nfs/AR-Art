@@ -195,6 +195,7 @@ async function convert(directory: string, byteCount: number) {
         : [];
       await run(ffmpeg, [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-filter_complex_threads", "1", "-threads", "2",
         ...decoder, "-i", source, "-an",
         "-filter_complex",
         "[0:v]scale=w='min(iw,960)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba,split=2[clr][trans];[clr]format=yuv420p[c];[trans]alphaextract,format=yuv420p[a];[c][a]hstack=inputs=2,format=yuv420p[v]",
@@ -208,7 +209,11 @@ async function convert(directory: string, byteCount: number) {
         console.error("AR video converter ffmpeg is missing or inaccessible.");
         return fail(VIDEO_CONVERTER_UNAVAILABLE, 503);
       }
-      console.warn("AR video encode rejected the source:", error instanceof Error ? error.message.slice(0, 400) : "unknown encode error");
+      const detail = typeof error === "object" && error !== null && "stderr" in error ? String(error.stderr).slice(-1500) : "";
+      console.warn("AR video encode failed:", { codec: video?.codec_name, width, height, duration, detail });
+      if (typeof error === "object" && error !== null && "killed" in error && error.killed) {
+        return fail("Video conversion timed out. Try a shorter video.", 422);
+      }
       return fail("The server could not convert this video. Check the original file.", 422);
     }
     const size = (await stat(output)).size;

@@ -9,7 +9,7 @@ import type {
 } from "@/features/artwork/domain/artwork";
 
 export interface SpatialUploadInput {
-  extension: "jpg" | "jpeg" | "png" | "webp" | "mp4" | "webm" | "glb";
+  extension: "jpg" | "jpeg" | "png" | "webp" | "heic" | "heif" | "mp4" | "webm" | "mov" | "glb";
   mimeType: string;
   assetType: ArtworkArAssetType;
   alphaPacking?: "side-by-side";
@@ -33,11 +33,13 @@ export interface CreateUploadSessionInput {
   title: string;
   artistName: string;
   description: string;
-  targetImageExtension: "jpg" | "jpeg" | "png" | "webp";
+  targetImageExtension: "jpg" | "jpeg" | "png" | "webp" | "heic" | "heif";
   targetAspectRatio: number;
   targetImageHash?: string | null;
+  hasForeground?: boolean;
+  trackingEngine?: "object";
   arMode: ArtworkArMode;
-  overlayExtension?: "mp4" | "webm";
+  overlayExtension?: "mp4" | "webm" | "mov";
   overlayAspectRatio?: number;
   spatialLayers: SpatialUploadInput[];
 }
@@ -73,7 +75,10 @@ export class CreateArtworkUploadSession {
     const slug = `${baseSlug}-${suffix}`;
 
     const targetImagePath = `${id}/target.${input.targetImageExtension}`;
-    const targetFilePath = `${id}/target.mind`;
+    if (input.trackingEngine === "object" && !input.hasForeground) throw new Error("Foreground reference is required.");
+    // Empty string is the backward-compatible absence marker in the local registry.
+    const targetFilePath = input.trackingEngine === "object" ? "" : `${id}/target.mind`;
+    const foregroundPath = input.hasForeground ? `${id}/foreground.png` : undefined;
     const overlayPath = input.overlayExtension
       ? `${id}/overlay.${input.overlayExtension}`
       : null;
@@ -86,6 +91,7 @@ export class CreateArtworkUploadSession {
 
     const arConfig = {
       targetAspectRatio: input.targetAspectRatio,
+      ...(foregroundPath ? { foregroundPath } : {}),
       ...(input.arMode === "motion_extract"
         ? { thresholdLow: 0.08, thresholdHigh: 0.18 }
         : input.arMode === "transparent_motion"
@@ -147,18 +153,20 @@ export class CreateArtworkUploadSession {
 
     const [targetImage, targetMind, overlay, ...layerSlots] = await Promise.all([
       this.storage.createSignedUpload(targetImagePath),
-      this.storage.createSignedUpload(targetFilePath),
+      targetFilePath ? this.storage.createSignedUpload(targetFilePath) : Promise.resolve(null),
       overlayPath ? this.storage.createSignedUpload(overlayPath) : Promise.resolve(null),
       ...spatialLayers.map((layer) => this.storage.createSignedUpload(layer.assetPath)),
     ]);
 
+    const foreground = foregroundPath ? await this.storage.createSignedUpload(foregroundPath) : undefined;
     return {
       artworkId: id,
       slug,
       bucket: this.bucket,
       uploads: {
         targetImage,
-        targetMind,
+        ...(targetMind ? { targetMind } : {}),
+        ...(foreground ? { foreground } : {}),
         ...(overlay ? { overlay } : {}),
         spatialLayers: layerSlots.map((slot, index) => ({
           id: spatialLayers[index]!.layerId,

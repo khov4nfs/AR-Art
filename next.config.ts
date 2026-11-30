@@ -1,16 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Keep MindAR worker and browser-side tracking compatible with Turbopack.
-  transpilePackages: ["mind-ar"],
-  turbopack: {
-    resolveAlias: {
-      fs: { browser: "./src/shims/empty.ts" },
-      "node-fetch": { browser: "./src/shims/browser-node-fetch.ts" },
-    },
-  },
   output: "standalone",
-  // Files uploaded after the build are not served by `next start`; fall back
+  // Files uploaded after the build may not be in Next's static file index; fall back
   // to a route that reads them from public/uploads.
   async rewrites() {
     return {

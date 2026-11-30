@@ -10,7 +10,7 @@ export function selectScannerArtworks<T extends Pick<
   const unique = new Set<string>();
   return artworks.filter((artwork) => {
     if (unique.size >= limit || artwork.status !== "published") return false;
-    if (!artwork.targetImagePath || !artwork.targetImageUrl || !artwork.targetFileUrl) return false;
+    if (!artwork.targetImagePath || !artwork.targetImageUrl) return false;
     if (unique.has(artwork.targetImagePath)) return false;
     unique.add(artwork.targetImagePath);
     return true;

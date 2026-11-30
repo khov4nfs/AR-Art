@@ -9,10 +9,11 @@ const ROOT = path.join(process.cwd(), "public", "uploads");
 const TYPES: Record<string, string> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
   ".webp": "image/webp", ".gif": "image/gif", ".avif": "image/avif",
+  ".heic": "image/heic", ".heif": "image/heif",
   ".svg": "image/svg+xml", ".glb": "model/gltf-binary",
   ".gltf": "model/gltf+json", ".bin": "application/octet-stream",
   ".mind": "application/octet-stream",
-  ".mp4": "video/mp4", ".webm": "video/webm",
+  ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
 };
 
 export async function GET(req: Request, { params }: { params: Promise<{ path: string[] }> }) {

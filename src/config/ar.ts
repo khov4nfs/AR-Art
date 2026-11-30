@@ -1,14 +1,11 @@
 const overlayVideoUrl = process.env.NEXT_PUBLIC_AR_OVERLAY_VIDEO_URL?.trim();
 const targetImageUrl =
   process.env.NEXT_PUBLIC_AR_TARGET_IMAGE_URL ??
-  "https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.2.5/examples/image-tracking/assets/card-example/card.png";
+  "/images/everie/classic-rum-pink.webp";
 
 export const arConfig = {
-  targetUrl:
-    process.env.NEXT_PUBLIC_AR_TARGET_URL ??
-    "https://cdn.jsdelivr.net/gh/hiukim/mind-ar-js@1.2.5/examples/image-tracking/assets/card-example/card.mind",
   targetImageUrl,
-  targetIndex: Number(process.env.NEXT_PUBLIC_AR_TARGET_INDEX ?? 0),
+  targetIndex: 0,
   overlay: overlayVideoUrl
     ? {
         kind: "motion-extract" as const,

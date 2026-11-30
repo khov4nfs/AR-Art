@@ -7,13 +7,23 @@ import {
 // The EVERIE signed session is transmitted by the browser as an HttpOnly cookie.
 type AuthHeaders = Record<string, string>;
 
-async function messageFromResponse(response: Response): Promise<string> {
+type ConversionStage = "init" | "chunk" | "finish";
+
+async function messageFromResponse(response: Response, stage: ConversionStage): Promise<string> {
   try {
     const body = (await response.json()) as { error?: string };
-    return body.error ?? "Video conversion failed.";
+    return typeof body.error === "string" && body.error ? body.error : `Video conversion request failed (${stage}, HTTP ${response.status}).`;
   } catch {
-    return "Video conversion failed. Please try again.";
+    return `Video conversion request failed (${stage}, HTTP ${response.status}).`;
   }
+}
+
+async function request(stage: ConversionStage, url: string, options: RequestInit) {
+  let response: Response;
+  try { response = await fetch(url, options); }
+  catch { throw new Error(`Video conversion request failed (${stage}, network).`); }
+  if (!response.ok) throw new Error(await messageFromResponse(response, stage));
+  return response;
 }
 
 /** Upload as 8 MB authenticated chunks so 166–215 MB MOV files pass Cloudflare. */
@@ -25,12 +35,11 @@ export async function convertVideoForAr(
   const validationError = validateOriginalVideo(original);
   if (validationError) throw new Error(validationError);
 
-  const init = await fetch("/api/videos/convert?stage=init", {
+  const init = await request("init", "/api/videos/convert?stage=init", {
     method: "POST",
     headers: { ...authHeaders, "content-type": "application/json" },
     body: JSON.stringify({ size: original.size }),
   });
-  if (!init.ok) throw new Error(await messageFromResponse(init));
 
   const session = (await init.json()) as { id: string; chunkSize: number };
   if (!session.id || session.chunkSize !== AR_VIDEO_CHUNK_SIZE) {
@@ -43,7 +52,7 @@ export async function convertVideoForAr(
       onProgress(`Uploading original video (${index + 1}/${chunks})…`);
       const start = index * AR_VIDEO_CHUNK_SIZE;
       const slice = original.slice(start, Math.min(start + AR_VIDEO_CHUNK_SIZE, original.size));
-      const response = await fetch(
+      await request("chunk",
         `/api/videos/convert?stage=chunk&id=${encodeURIComponent(session.id)}&index=${index}`,
         {
           method: "POST",
@@ -51,15 +60,13 @@ export async function convertVideoForAr(
           body: slice,
         },
       );
-      if (!response.ok) throw new Error(await messageFromResponse(response));
     }
 
     onProgress("Converting your video to transparent AR MP4…");
-    const completed = await fetch(
+    const completed = await request("finish",
       `/api/videos/convert?stage=finish&id=${encodeURIComponent(session.id)}`,
       { method: "POST", headers: authHeaders },
     );
-    if (!completed.ok) throw new Error(await messageFromResponse(completed));
     const blob = await completed.blob();
     if (!blob.size || blob.size > 6 * 1024 * 1024) {
       throw new Error("Converted video exceeds the 6 MB AR limit.");

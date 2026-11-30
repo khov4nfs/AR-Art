@@ -6,6 +6,9 @@ const id = "4b93fe6a-0807-4d93-a89a-61a6aa2d005d";
 test("accepts exactly the managed AR object structure", () => {
   assert.equal(validArMediaPath(id + "/target.mind"), true);
   assert.equal(validArMediaPath(id + "/target.png"), true);
+  assert.equal(validArMediaPath(id + "/foreground.png"), true);
+  assert.equal(arMediaMimeType(id + "/foreground.png"), "image/png");
+  assert.equal(validArMediaPath(id + "/foreground.svg"), false);
   assert.equal(validArMediaPath(id + "/layers/01-e67e8c1a.mp4"), true);
   assert.equal(arPublicMediaUrl(id + "/target.png"), "/uploads/ar/" + id + "/target.png");
   assert.equal(arMediaMimeType(id + "/target.mind"), "application/octet-stream");

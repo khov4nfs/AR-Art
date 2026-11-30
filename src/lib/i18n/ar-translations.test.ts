@@ -209,3 +209,58 @@ test("server converter outage is localized without blaming the uploaded video", 
   assert.equal(enMessage, en["ar.create.converterUnavailable"]);
   assert.notEqual(viMessage, vi["ar.create.errorVideo"]);
 });
+
+
+test("AR admin dialog light accents meet readable contrast and remain scoped", () => {
+  const css = readFileSync(path.resolve(process.cwd(), "src/app/globals.css"), "utf8");
+  const luminance = (hex: string) => {
+    const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  };
+  const contrast = (a: string, b: string) => {
+    const values = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (values[0] + 0.05) / (values[1] + 0.05);
+  };
+  for (const token of ["gold", "error", "muted"]) {
+    const match = css.match(new RegExp("--ar-dialog-" + token + ": (#[0-9a-f]{6});"));
+    assert.ok(match, token);
+    for (const surface of ["#ffffff", "#f8fafc", "#f4f4f6"]) {
+      assert.ok(contrast(match[1], surface) >= 4.5, token + " on " + surface);
+    }
+  }
+  assert.ok(css.includes("html:not(.dark) .admin-shell .admin-ar-dialog"));
+  assert.ok(css.includes('color: var(--ar-dialog-error) !important;'));
+  assert.ok(css.includes('color: var(--ar-dialog-gold) !important;'));
+  assert.ok(css.includes('input:not([type="file"])::placeholder'));
+});
+
+test("Vietnamese video conversion errors preserve failing step and HTTP status", () => {
+  const translate = (message: string) => localizedArFormError(message, "vi", key => vi[key], "ar.create.errorVideo");
+  assert.match(translate("Video conversion request failed (chunk, HTTP 413).") ?? "", /tải video lên.*HTTP 413/);
+  assert.match(translate("Video conversion request failed (finish, network).") ?? "", /chuyển đổi.*lỗi kết nối/);
+  assert.match(translate("The server could not convert this video. Check the original file.") ?? "", /FFmpeg/);
+  assert.match(translate("Video converter is busy. Please try again shortly.") ?? "", /đang bận/);
+});
+
+test("publish workflow preserves stage and backend error in Vietnamese", () => {
+  const translate = (message: string) => localizedArFormError(message, "vi", key => vi[key], "ar.create.errorPublish");
+  assert.match(translate("AR workflow [ar.create.workflowUploadPrep]: Authentication required.") ?? "", /SITE_URL/);
+  assert.match(translate("AR workflow [ar.create.workflowArtwork]: MindAR compiler loading timed out.") ?? "", /MindAR compiler loading timed out/);
+  assert.match(translate("AR workflow [ar.create.workflowUploading]: Upload failed. (HTTP 502; mp4)") ?? "", /HTTP 502/);
+  assert.match(translate("AR workflow [ar.create.workflowPublishing]: The current Everie MVP supports up to 10 published products.") ?? "", /giới hạn/);
+});
+
+
+test("AR scanner has one engine and no physical/planar mode links", () => {
+  const hook = readFileSync(path.resolve(process.cwd(), "src/features/ar-experience/presentation/hooks/use-ar-experience.ts"), "utf8");
+  assert.match(hook, /new PhysicalCameraEngine\(\)/);
+  assert.doesNotMatch(hook, /MindArImageEngine|browserTrackingMode|preloadMindArRuntime/);
+  for (const name of ["universal-ar-viewer", "ar-viewer"]) {
+    const source = readFileSync(path.resolve(process.cwd(), "src/features/ar-experience/presentation/components/" + name + ".tsx"), "utf8");
+    assert.doesNotMatch(source, /tracking=(?:physical|planar)|compileMindTargetImages|browserTrackingMode/);
+  }
+  const form = readFileSync(path.resolve(process.cwd(), "src/features/artwork/presentation/components/artwork-create-form.tsx"), "utf8");
+  assert.doesNotMatch(form, /compileMindTarget\(/);
+  assert.match(form, /trackingEngine: "object"/);
+});
