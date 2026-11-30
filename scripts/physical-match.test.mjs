@@ -34,3 +34,11 @@ test("identical catalog matches are rejected rather than choosing a random produ
   assert.equal(choosePhysicalMatch([reference], frame)?.index, 7);
   assert.equal(choosePhysicalMatch([reference, { ...reference, index: 8 }], frame), null);
 });
+
+test("debug reports the matching gate without changing recognition", () => {
+  const diagnostic = {};
+  assert.equal(choosePhysicalMatch([{ index: 0, rect, patches: [] }], [], diagnostic), null);
+  assert.equal(diagnostic.reason, "no_geometric_match");
+  assert.equal(diagnostic.references[0].reason, "too_few_patches");
+  assert.equal(diagnostic.references[0].referencePatches, 0);
+});

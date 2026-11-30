@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { PhysicalDebug } from "./physical-debug";
 import { applySimilarity, fitSimilarity, solveRelativePose, type RayPair } from "@/features/ar-experience/domain/physical-pose";
 import type { ArExperienceCallbacks, ArOverlay } from "@/features/ar-experience/domain/ar-experience";
 import { ThreeArOverlayScene } from "@/features/ar-experience/infrastructure/three/three-ar-overlay-scene";
@@ -14,8 +15,8 @@ type Rect = Point & { w: number; h: number };
 type Pose = Point & { index: number; width: number; angle: number; score: number; points: Point[]; pairs: RayPair[]; referenceRect: Rect };
 type Frame = { rgba: ArrayBuffer; rect: Rect; gray: Uint8Array; time: number };
 type Target = { index: number; overlay: ArOverlay; targetImageUrl?: string };
-type Reply = { id: number; ok: boolean; match?: Pose | null; error?: string };
-type Active = { index: number; group: THREE.Group; overlay: ThreeArOverlayScene; ready: boolean };
+type Reply = { id: number; ok: boolean; match?: Pose | null; error?: string; diagnostics?: unknown; kind?: string; stage?: string };
+type Active = { index: number; group: THREE.Group; overlay: ThreeArOverlayScene; ready: boolean; announced: boolean };
 
 function capture(canvas: HTMLCanvasElement, source: CanvasImageSource, width: number, height: number): Frame {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -92,6 +93,7 @@ function follow(before: Frame, after: Frame, pose: Pose): Pose | null {
 
 export class PhysicalObjectFallback {
   private readonly canvas = document.createElement("canvas");
+  private readonly debug = new PhysicalDebug();
   private worker: Worker | null = null;
   private requestId = 0;
   private pending: { id: number; resolve: (reply: Reply) => void; reject: (error: Error) => void; timeout: number } | null = null;
@@ -115,6 +117,7 @@ export class PhysicalObjectFallback {
   constructor(private readonly video: HTMLVideoElement, private readonly renderCanvas: HTMLCanvasElement,
     private readonly scene: THREE.Scene, private readonly camera: THREE.Camera, private readonly targets: readonly Target[],
     private readonly callbacks: ArExperienceCallbacks) {
+    this.debug.set("targets", targets.filter(target => target.targetImageUrl).length);
     this.canvas.width = SIDE;
     this.canvas.height = SIDE;
   }
@@ -122,10 +125,12 @@ export class PhysicalObjectFallback {
   resume() {
     if (this.disposed || this.failed) return;
     this.enabled = true;
+    this.debug.set("state", "waiting for physical scan");
     this.resumeAt = performance.now() + SEARCH_DELAY;
   }
 
   pause() {
+    this.debug.set("state", "MindAR priority / paused");
     this.enabled = false;
     this.epoch++;
     this.reset(false);
@@ -141,12 +146,14 @@ export class PhysicalObjectFallback {
     if (active) {
       active.group.removeFromParent();
       active.overlay.dispose();
-      if (notify) this.callbacks.onTargetLost(active.index);
+      if (notify && active.announced) this.callbacks.onTargetLost(active.index);
     }
   }
 
   private fail(error: unknown) {
     if (this.disposed || this.failed) return;
+    this.debug.set("state", "failed");
+    this.debug.set("error", error instanceof Error ? error.message : String(error));
     this.failed = true;
     this.enabled = false;
     this.epoch++;
@@ -183,8 +190,10 @@ export class PhysicalObjectFallback {
 
   private prepare() {
     this.preparing ??= (async () => {
+      this.debug.set("state", "worker startup");
       this.worker = new Worker("/ar/physical-worker.mjs", { type: "module" });
       this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+        if (data.kind === "progress") { this.debug.set("worker", data.stage ?? "-"); return; }
         const pending = this.pending;
         if (!pending || pending.id !== data.id) return;
         window.clearTimeout(pending.timeout);
@@ -192,17 +201,19 @@ export class PhysicalObjectFallback {
         if (data.ok) pending.resolve(data);
         else pending.reject(new Error(data.error ?? "Physical worker failed"));
       };
-      this.worker.onerror = () => this.fail(new Error("Physical model worker failed to load"));
+      this.worker.onerror = event => this.fail(new Error(event.message || "Physical model worker failed to load"));
       for (const target of this.targets.slice(0, 6)) {
         if (this.disposed || this.failed) return;
         if (!target.targetImageUrl) continue;
         const image = new Image();
         image.crossOrigin = "anonymous";
         image.src = target.targetImageUrl;
-        try { await image.decode(); } catch { continue; }
+        try { await image.decode(); } catch { this.debug.set("reference " + target.index, "image decode failed"); continue; }
         if (this.disposed || this.failed) return;
         const frame = capture(this.canvas, image, image.naturalWidth, image.naturalHeight);
-        await this.send("reference", frame, target.index);
+        this.debug.set("state", "preparing reference " + target.index);
+        const reply = await this.send("reference", frame, target.index);
+        this.debug.set("reference " + target.index, reply.diagnostics);
       }
     })();
     return this.preparing;
@@ -218,10 +229,14 @@ export class PhysicalObjectFallback {
       await this.prepare();
       if (!this.enabled || this.epoch !== epoch || this.failed || this.disposed) return;
       const frame = this.frame();
-      const { match } = await this.send("scan", frame);
+      this.debug.set("state", "scanning");
+      const { match, diagnostics } = await this.send("scan", frame);
       if (!this.enabled || this.epoch !== epoch || this.disposed || this.failed) return;
       const now = performance.now();
+      this.debug.set("match", diagnostics);
+      this.debug.set("frame age ms", Math.round(now - frame.time));
       if (!match || now - frame.time > MAX_MATCH_AGE) {
+        this.debug.set("decision", match ? "stale inference" : "no match");
         this.candidate = null;
         return;
       }
@@ -234,17 +249,19 @@ export class PhysicalObjectFallback {
         if (!aligned) break;
         previous = next;
       }
-      if (!aligned) { this.candidate = null; return; }
+      if (!aligned) { this.debug.set("decision", "patch flow lost during inference"); this.candidate = null; return; }
       if (this.active && this.active.index !== aligned.index) this.reset(true);
       const confirmed = this.active?.index === aligned.index ||
         (this.candidate?.index === aligned.index && now - this.candidateAt < MAX_TRACK_AGE &&
         Math.hypot(this.candidate.x - aligned.x, this.candidate.y - aligned.y) < 0.16 &&
         Math.abs(Math.log(this.candidate.width / aligned.width)) < 0.35);
       if (!confirmed) {
+        this.debug.set("decision", "waiting for second consistent match");
         this.candidate = aligned;
         this.candidateAt = now;
         return;
       }
+      this.debug.set("decision", "confirmed " + aligned.index);
       this.confirmedAt = now;
       this.pose = aligned;
       this.previous = previous;
@@ -264,15 +281,16 @@ export class PhysicalObjectFallback {
     group.visible = false;
     this.scene.add(group);
     const overlay = new ThreeArOverlayScene();
-    const active = { index, group, overlay, ready: false };
+    const active = { index, group, overlay, ready: false, announced: false };
     this.active = active;
     void overlay.create(target.overlay).then(object => {
       if (this.active !== active || this.disposed) { overlay.dispose(); return; }
       group.add(object);
       active.ready = true;
       overlay.setTargetVisible(true);
-      this.callbacks.onTargetFound(index);
-    }).catch(() => {
+      this.debug.set("overlay", "loaded; awaiting valid pose");
+    }).catch(error => {
+      this.debug.set("overlay", error instanceof Error ? error.message : "load failed");
       overlay.dispose();
       if (this.active === active) this.reset(false);
     });
@@ -290,7 +308,10 @@ export class PhysicalObjectFallback {
         while (this.history.length && now - this.history[0].time > MAX_MATCH_AGE) this.history.shift();
         if (this.pose && this.previous) {
           const tracked = follow(this.previous, current, this.pose);
-          if (!tracked || now - this.confirmedAt > MAX_TRACK_AGE) this.reset(true);
+          if (!tracked || now - this.confirmedAt > MAX_TRACK_AGE) {
+            this.debug.set("decision", tracked ? "confirmation expired" : "tracking lost");
+            this.reset(true);
+          }
           else { this.pose = tracked; this.previous = current; }
         }
         if (this.candidate && this.history.length > 1) {
@@ -332,7 +353,7 @@ export class PhysicalObjectFallback {
       from: { x: (pair.from.x - centerX) / reference.w, y: (pair.from.y - centerY) / reference.w },
       to: ray(pair.to),
     })));
-    if (!solved) { active.group.visible = false; return; }
+    if (!solved) { this.debug.set("pose", "rejected"); active.group.visible = false; return; }
 
     // MindAR uses an arbitrary scene scale; choose a stable reference unit
     // from the actual projection clipping range (not a fixed camera distance).
@@ -361,11 +382,18 @@ export class PhysicalObjectFallback {
       active.group.scale.setScalar(scale);
     }
     active.group.visible = active.ready;
+    if (active.ready && !active.announced) {
+      active.announced = true;
+      this.debug.set("overlay", "visible / recognized");
+      this.debug.set("pose", solved.kind);
+      this.callbacks.onTargetFound(active.index);
+    }
   }
 
   dispose() {
     this.disposed = true;
     this.pause();
     this.closeWorker();
+    this.debug.dispose();
   }
 }

@@ -6,9 +6,12 @@ import { ASSET_BASE, MODEL_ID } from "./physical-assets.mjs";
 const SIDE = 224;
 let runtime;
 const references = [];
+let stage = "idle";
+function report(value) { stage = value; self.postMessage({ kind: "progress", stage }); }
 
 async function getRuntime() {
   runtime ??= (async () => {
+    report("runtime_import");
     const base = new URL(ASSET_BASE, self.location.origin).href;
     const { AutoModel, Tensor, env } = await import(base + "runtime/transformers.min.js");
     env.allowLocalModels = true;
@@ -16,7 +19,9 @@ async function getRuntime() {
     env.localModelPath = base + "models/";
     env.backends.onnx.wasm.numThreads = 1;
     env.backends.onnx.wasm.wasmPaths = base + "runtime/";
+    report("model_loading");
     const model = await AutoModel.from_pretrained(MODEL_ID, { local_files_only: true, device: "wasm", dtype: "q8" });
+    report("model_ready");
     return { model, Tensor };
   })();
   return runtime;
@@ -30,6 +35,7 @@ async function features(frame) {
   for (let c = 0; c < 3; c++) for (let p = 0; p < SIDE * SIDE; p++) {
     pixels[c * SIDE * SIDE + p] = (rgba[p * 4 + c] / 255 - means[c]) / stds[c];
   }
+  report("inference");
   const result = await model({ pixel_values: new Tensor("float32", pixels, [1, 3, SIDE, SIDE]) });
   const output = result.last_hidden_state;
   if (!output) throw new Error("DINO model did not return patch descriptors");
@@ -37,16 +43,18 @@ async function features(frame) {
 }
 
 self.onmessage = async ({ data }) => {
+  const started = performance.now();
   try {
     if (data.kind === "reference") {
       const patches = foregroundPatches(await features(data.frame), data.frame.rect);
       if (patches.length >= 8) references.push({ index: data.index, rect: data.frame.rect, patches });
-      self.postMessage({ id: data.id, ok: true });
+      self.postMessage({ id: data.id, ok: true, diagnostics: { index: data.index, referencePatches: patches.length, accepted: patches.length >= 8, ms: Math.round(performance.now() - started) } });
     } else if (data.kind === "scan") {
-      const match = references.length ? choosePhysicalMatch(references, await features(data.frame)) : null;
-      self.postMessage({ id: data.id, ok: true, match });
+      const diagnostics = { reason: "no_references" };
+      const match = references.length ? choosePhysicalMatch(references, await features(data.frame), diagnostics) : null;
+      self.postMessage({ id: data.id, ok: true, match, diagnostics: { ...diagnostics, ms: Math.round(performance.now() - started) } });
     }
   } catch (error) {
-    self.postMessage({ id: data.id, ok: false, error: error instanceof Error ? error.message : "Physical matcher failed" });
+    self.postMessage({ id: data.id, ok: false, error: stage + ": " + (error instanceof Error ? error.message : "Physical matcher failed") });
   }
 };

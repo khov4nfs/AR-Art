@@ -15,3 +15,7 @@ The worker imports self-hosted Transformers.js 3.8.1, WASM and pinned Xenova/din
 5. Block third-party CDNs while keeping the EVERIE origin available: both model resources and planar recognition should work. Block the local model request separately: planar recognition must still work. Inspect inference latency and memory on target Safari hardware. If physical recognition misses or misaligns, tune the gates from actual labeled positive/negative recordings; do not simply lower confidence thresholds.
 
 The automated unit tests cover geometric consensus, background exclusion, ambiguous matches, synthetic relative depth and perspective pose, patch scale/roll motion, and degenerate inputs; they do not prove neural inference or real-world accuracy. No user recordings are committed.
+
+## Physical recognition debug (after v1.0.0)
+
+Open /ar?debug=1 or /ar/<slug>?debug=1 on the phone, then start the camera. The collapsible local panel shows runtime import/model load/inference, accepted reference patch counts, per-target cosine and geometric match gates, inference time, candidate confirmation, flow loss, pose rejection and overlay load. Record the panel with the actual object held at the published angle and compare it with the published photo on a screen. Do not upload private camera frames automatically; debug metrics stay on-device. The physical recognition callback now fires only after the overlay has a valid visible pose, not merely when its media finishes loading. No confidence thresholds are relaxed without measured evidence.
