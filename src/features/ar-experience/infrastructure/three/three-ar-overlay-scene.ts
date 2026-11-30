@@ -32,12 +32,14 @@ function safeColor(value: string | undefined, fallback: number) {
 }
 
 /**
- * Builds and owns the renderable AR content independently from MindAR tracking.
- * MindAR supplies an anchor; this class owns rendering strategy, playback,
+ * Builds and owns the renderable AR content independently from tracking.
+ * The tracking engine supplies an anchor; this class owns rendering, playback,
  * animation and GPU resource disposal.
  */
 export class ThreeArOverlayScene {
   private targetVisible = false;
+  private readonly pendingPlayback = new Set<() => void>();
+  private disposed = false;
   private videos = new Set<HTMLVideoElement>();
   private textures = new Set<THREE.Texture>();
   private materials = new Set<THREE.Material>();
@@ -81,6 +83,33 @@ export class ThreeArOverlayScene {
     return this.createProceduralOverlay();
   }
 
+  /** Confirm decoded media, not just a constructed WebGL mesh. Keep the
+   * muted inline element in the document for mobile Safari video textures. */
+  async startPlayback() {
+    if (this.disposed) throw new Error("Animation disposed");
+    this.targetVisible = true;
+    await Promise.all([...this.videos].map(video => new Promise<void>((resolve, reject) => {
+      const finish = (error?: Error) => {
+        clearTimeout(timer);
+        video.removeEventListener("loadeddata", ready);
+        video.removeEventListener("playing", ready);
+        video.removeEventListener("error", failed);
+        this.pendingPlayback.delete(cancel);
+        if (error) reject(error); else resolve();
+      };
+      const ready = () => { if (video.readyState >= 2 && !video.paused) finish(); };
+      const failed = () => finish(new Error("Video decode failed (media code " + (video.error?.code ?? "unknown") + ")"));
+      const cancel = () => finish(new Error("Animation disposed"));
+      const timer = window.setTimeout(() => finish(new Error("Video first frame timed out")), 10000);
+      this.pendingPlayback.add(cancel);
+      video.addEventListener("loadeddata", ready);
+      video.addEventListener("playing", ready);
+      video.addEventListener("error", failed);
+      if (video.error) { failed(); return; }
+      void video.play().then(ready, error => finish(new Error("Video play rejected: " + (error instanceof Error ? error.message : String(error)))));
+    })));
+  }
+
   setTargetVisible(visible: boolean) {
     this.targetVisible = visible;
     for (const video of this.videos) {
@@ -119,11 +148,15 @@ export class ThreeArOverlayScene {
   }
 
   dispose() {
+    this.disposed = true;
+    for (const cancel of this.pendingPlayback) cancel();
+    this.pendingPlayback.clear();
     this.targetVisible = false;
     for (const video of this.videos) {
       video.pause();
       video.removeAttribute("src");
       video.load();
+      video.remove();
     }
     this.videos.clear();
 
@@ -138,7 +171,6 @@ export class ThreeArOverlayScene {
 
   private createVideo(url: string) {
     const video = document.createElement("video");
-    video.src = url;
     video.crossOrigin = "anonymous";
     video.loop = true;
     video.muted = true;
@@ -149,6 +181,10 @@ export class ThreeArOverlayScene {
     video.setAttribute("playsinline", "");
     video.setAttribute("webkit-playsinline", "");
     video.preload = "auto";
+    video.setAttribute("aria-hidden", "true");
+    Object.assign(video.style, { position: "fixed", left: "0", top: "0", width: "1px", height: "1px", opacity: "0.01", pointerEvents: "none", zIndex: "-1" });
+    document.body.append(video);
+    video.src = url;
     this.videos.add(video);
     if (this.targetVisible) void video.play().catch(() => undefined);
     return video;

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { PhysicalDebug } from "./physical-debug";
+import { recoveryState } from "@/features/ar-experience/domain/tracking-recovery";
 import { visibleVideoRect, scanWindows, projectScanPose, stationaryMatch } from "@/features/ar-experience/domain/scan-window";
 import { segmentForeground } from "@/features/artwork/presentation/lib/segment-foreground";
 import { applySimilarity, fitSimilarity, solveRelativePose, type RayPair } from "@/features/ar-experience/domain/physical-pose";
@@ -115,6 +116,8 @@ export class PhysicalObjectFallback {
   private candidate: Pose | null = null;
   private candidateAt = 0;
   private confirmedAt = 0;
+  private lastGoodPoseAt = 0;
+  private poseHidden = false;
   private active: Active | null = null;
   private readonly history: Frame[] = [];
   private readonly segmentationAbort = new AbortController();
@@ -147,6 +150,8 @@ export class PhysicalObjectFallback {
     this.pose = null;
     this.candidate = null;
     this.previous = null;
+    this.lastGoodPoseAt = 0;
+    this.poseHidden = false;
     this.history.length = 0;
     if (active) {
       active.group.removeFromParent();
@@ -347,6 +352,8 @@ export class PhysicalObjectFallback {
       }
       this.debug.set("decision", "confirmed " + aligned.index);
       this.confirmedAt = now;
+      this.lastGoodPoseAt = now;
+      this.poseHidden = false;
       this.pose = aligned;
       this.previous = previous;
       if (!this.active) this.activate(aligned.index);
@@ -370,13 +377,15 @@ export class PhysicalObjectFallback {
     void overlay.create(target.overlay).then(object => {
       if (this.active !== active || this.disposed) { overlay.dispose(); return; }
       group.add(object);
-      active.ready = true;
-      overlay.setTargetVisible(true);
-      this.debug.set("overlay", "loaded; awaiting valid pose");
+      return overlay.startPlayback().then(() => {
+        if (this.active !== active || this.disposed) return;
+        active.ready = true;
+        this.debug.set("overlay", "first video frame ready; awaiting valid pose");
+      });
     }).catch(error => {
       this.debug.set("overlay", error instanceof Error ? error.message : "load failed");
       overlay.dispose();
-      if (this.active === active) this.reset(false);
+      if (this.active === active) this.fail(new Error("AR animation playback failed: " + (error instanceof Error ? error.message : String(error))));
     });
   }
 
@@ -393,14 +402,31 @@ export class PhysicalObjectFallback {
         this.history.push(current);
         while (this.history.length && (now - this.history[0].time > MAX_MATCH_AGE || this.history.length > 32)) this.history.shift();
         if (this.pose && this.previous) {
-          const tracked = follow(this.previous, current, this.pose) ??
-            (Math.abs(this.previous.rect.w - current.rect.w) < .01 && Math.abs(this.previous.rect.h - current.rect.h) < .01 &&
-             stationaryMatch(this.previous.gray, current.gray, SIDE, this.pose.points) ? this.pose : null);
-          if (!tracked || now - this.confirmedAt > MAX_TRACK_AGE) {
-            this.debug.set("decision", tracked ? "confirmation expired" : "tracking lost");
-            this.reset(true);
+          // Prefer stationary validation so a quiet camera preserves all
+          // neural correspondences instead of shrinking them every 125ms.
+          const stationary = Math.abs(this.previous.rect.w - current.rect.w) < .01 &&
+            Math.abs(this.previous.rect.h - current.rect.h) < .01 &&
+            stationaryMatch(this.previous.gray, current.gray, SIDE, this.pose.points);
+          const tracked = stationary ? this.pose : follow(this.previous, current, this.pose);
+          if (tracked && now - this.confirmedAt <= MAX_TRACK_AGE) {
+            this.pose = tracked;
+            // Keep the stationary anchor pixels, preventing cumulative drift.
+            if (!stationary) this.previous = current;
+            this.lastGoodPoseAt = now;
+            this.poseHidden = false;
+          } else {
+            const recovery = recoveryState(now, this.lastGoodPoseAt, this.confirmedAt, MAX_TRACK_AGE);
+            if (recovery === "lost") {
+              this.debug.set("decision", "tracking recovery expired");
+              this.reset(true);
+            } else {
+              this.poseHidden = recovery === "hidden";
+              this.debug.set("decision", "reacquiring / " + recovery);
+              // Retain the decoded video while the object is briefly lost.
+              // Request a fresh neural pose without waiting the usual interval.
+              this.nextScan = Math.min(this.nextScan, now);
+            }
           }
-          else { this.pose = tracked; this.previous = current; }
         }
         // Pending recognition is confirmed by a second independent inference.
         // Do not discard it on ambiguous intermediate optical-flow patches.
@@ -408,7 +434,8 @@ export class PhysicalObjectFallback {
     }
     if (!this.scanBusy && now >= this.nextScan) void this.scan(this.epoch);
     if (this.active && this.pose && this.previous) {
-      this.renderPose(this.active, this.pose, this.previous.rect);
+      if (this.poseHidden) this.active.group.visible = false;
+      else this.renderPose(this.active, this.pose, this.previous.rect);
       this.active.overlay.update(elapsed);
     }
   }
