@@ -116,3 +116,38 @@ export function solveRelativePose(pairs:readonly RayPair[]):RelativePose|null{
   }
   return baseline<0.055?frontal:null;
 }
+
+
+/** Map a previously verified point through the last observed similarity pose.
+ * This predicts only a search center, never a new observation. */
+export function predictAnchorPoint(point: Point2, anchor: Point2 & {width:number;angle:number},
+  hint: Point2 & {width:number;angle:number}): Point2 {
+  const scale = hint.width / anchor.width;
+  const roll = hint.angle - anchor.angle;
+  const a = Math.cos(roll)*scale, b = Math.sin(roll)*scale;
+  const x = point.x-anchor.x, y = point.y-anchor.y;
+  return {x:hint.x+a*x-b*y,y:hint.y+b*x+a*y};
+}
+
+/** The independently verified 2D pose provides a frontal prior when sparse
+ * local-flow points cannot support a new homography. Validate it against
+ * measured ray correspondences; never manufacture additional inliers. */
+export function solveTrackedFrontal(center: Point2, rightPoint: Point2, pairs: readonly RayPair[]): RelativePose | null {
+  if (pairs.length < 4 || ![center.x,center.y,rightPoint.x,rightPoint.y].every(Number.isFinite) ||
+      pairs.some(p=>![p.from.x,p.from.y,p.to.x,p.to.y].every(Number.isFinite))) return null;
+  const xs=pairs.map(p=>p.from.x),ys=pairs.map(p=>p.from.y);
+  const w=Math.max(...xs)-Math.min(...xs), h=Math.max(...ys)-Math.min(...ys);
+  if(w<.10 || h<.10)return null;
+  const mx=xs.reduce((s,x)=>s+x,0)/xs.length, my=ys.reduce((s,y)=>s+y,0)/ys.length;
+  let xx=0,yy=0,xy=0;
+  for(const p of pairs){const x=(p.from.x-mx)/w,y=(p.from.y-my)/h;xx+=x*x;yy+=y*y;xy+=x*y;}
+  if(xx*yy-xy*xy<.05*xx*yy)return null;
+  const a=rightPoint.x-center.x,b=rightPoint.y-center.y;
+  const scale=Math.hypot(a,b),depth=1/scale;
+  if(!Number.isFinite(depth)||depth<.15||depth>30)return null;
+  const pose:RelativePose={translation:[center.x*depth,center.y*depth,depth],
+    right:[a/scale,b/scale,0],down:[-b/scale,a/scale,0],normal:[0,0,1],kind:"frontal"};
+  if(error(pairs,pose)>=.055)return null;
+  if(pairs.some(p=>{const q=projectRelativePose(p.from,pose);return !q||Math.hypot(q.x-p.to.x,q.y-p.to.y)>.075;}))return null;
+  return pose;
+}

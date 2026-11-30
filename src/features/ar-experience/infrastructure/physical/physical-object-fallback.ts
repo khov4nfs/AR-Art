@@ -4,7 +4,7 @@ import { recoveryState } from "@/features/ar-experience/domain/tracking-recovery
 import { confirmsCandidate, retryCandidate, retryTrackedCrop } from "@/features/ar-experience/domain/recognition-confirmation";
 import { visibleVideoRect, scanWindows, projectScanPose, stationaryMatch } from "@/features/ar-experience/domain/scan-window";
 import { cachedLegacyForeground } from "@/features/artwork/presentation/lib/legacy-foreground-cache";
-import { applySimilarity, fitSimilarity, solveRelativePose, type RayPair } from "@/features/ar-experience/domain/physical-pose";
+import { applySimilarity, fitSimilarity, solveRelativePose, solveTrackedFrontal, predictAnchorPoint, type RayPair } from "@/features/ar-experience/domain/physical-pose";
 import type { ArExperienceCallbacks, ArOverlay } from "@/features/ar-experience/domain/ar-experience";
 import { ThreeArOverlayScene } from "@/features/ar-experience/infrastructure/three/three-ar-overlay-scene";
 
@@ -40,20 +40,23 @@ function capture(canvas: HTMLCanvasElement, source: CanvasImageSource, width: nu
 
 /** Small zero-mean patch search between camera frames. Reject ambiguous or
  * low-texture patches instead of freezing the animation at its last position. */
-function follow(before: Frame, after: Frame, pose: Pose): Pose | null {
+function follow(before: Frame, after: Frame, pose: Pose, hint?: Pose): Pose | null {
   if (Math.abs(before.rect.w - after.rect.w) > 0.01 || Math.abs(before.rect.h - after.rect.h) > 0.01) return null;
   const shifts: Array<RayPair & { original: Point }> = [];
   for (const pair of pose.pairs.slice(0, 24)) {
     const point = pair.to;
     const x = Math.round(point.x * SIDE), y = Math.round(point.y * SIDE);
     if (x < 13 || y < 13 || x >= SIDE - 13 || y >= SIDE - 13) continue;
+    const predicted = hint ? predictAnchorPoint(point, pose, hint) : point;
+    const offsetX = Math.round(predicted.x * SIDE) - x, offsetY = Math.round(predicted.y * SIDE) - y;
+    if (Math.hypot(offsetX, offsetY) > SIDE * .25 || x+offsetX < 12 || y+offsetY < 12 || x+offsetX >= SIDE-12 || y+offsetY >= SIDE-12) continue;
     const samples: number[] = [];
     for (let v = -3; v <= 3; v++) for (let u = -3; u <= 3; u++) samples.push(before.gray[(y + v) * SIDE + x + u]);
     const mean = samples.reduce((sum, value) => sum + value, 0) / samples.length;
     if (samples.reduce((sum, value) => sum + Math.abs(value - mean), 0) / samples.length < 5) continue;
     let best = Infinity, dx = 0, dy = 0;
     const scores: Array<{ x: number; y: number; error: number }> = [];
-    for (let sy = -8; sy <= 8; sy++) for (let sx = -8; sx <= 8; sx++) {
+    for (let sy = offsetY-8; sy <= offsetY+8; sy++) for (let sx = offsetX-8; sx <= offsetX+8; sx++) {
       let avg = 0, i = 0, error = 0;
       for (let v = -3; v <= 3; v++) for (let u = -3; u <= 3; u++) avg += after.gray[(y + sy + v) * SIDE + x + sx + u];
       avg /= 49;
@@ -114,6 +117,8 @@ export class PhysicalObjectFallback {
   private trackedCropMisses = 0;
   private nextTrack = 0;
   private previous: Frame | null = null;
+  private neuralAnchor: { frame: Frame; pose: Pose } | null = null;
+  private locallyTracked = false;
   private pose: Pose | null = null;
   private candidate: Pose | null = null;
   private candidateAt = 0;
@@ -157,9 +162,12 @@ export class PhysicalObjectFallback {
   private reset(notify: boolean) {
     const active = this.active;
     this.active = null;
+    if (active) this.debug.set("overlay", "released / searching");
     this.pose = null;
     this.clearCandidate();
     this.previous = null;
+    this.neuralAnchor = null;
+    this.locallyTracked = false;
     this.lastGoodPoseAt = 0;
     this.trackedCropMisses = 0;
     this.poseHidden = false;
@@ -421,6 +429,10 @@ export class PhysicalObjectFallback {
       this.poseHidden = false;
       this.pose = aligned;
       this.previous = previous;
+      // Keep the original neural correspondence set, before optical flow
+      // potentially reduces it. Only a newly confirmed neural scan replaces it.
+      this.neuralAnchor = { frame: { ...frame, rgba: new ArrayBuffer(0) }, pose: match };
+      this.locallyTracked = previous !== frame;
       if (!this.active) this.activate(aligned.index);
     } catch (error) {
       this.fail(error);
@@ -473,12 +485,32 @@ export class PhysicalObjectFallback {
           const stationary = Math.abs(this.previous.rect.w - current.rect.w) < .01 &&
             Math.abs(this.previous.rect.h - current.rect.h) < .01 &&
             stationaryMatch(this.previous.gray, current.gray, SIDE, this.pose.points);
-          const tracked = stationary ? this.pose : follow(this.previous, current, this.pose);
-          this.debug.set("tracking", { local: stationary ? "stationary" : tracked ? "flow" : "lost", neuralAgeMs: Math.round(now - this.confirmedAt), points: tracked?.points.length ?? 0 });
+          let tracked = stationary ? this.pose : follow(this.previous, current, this.pose);
+          let recovered = false;
+          const anchor = this.neuralAnchor;
+          // Recover original features instead of repeatedly discarding them.
+          // Search near the last observed pose; require fresh geometric flow
+          // consensus and a reverse check on the same matched points.
+          if (anchor && now - this.confirmedAt <= MAX_TRACK_AGE &&
+              (!tracked || tracked.points.length < 6)) {
+            const restored = follow(anchor.frame, current, anchor.pose, tracked ?? this.pose);
+            if (restored && restored.points.length >= Math.max(4, (tracked?.points.length ?? 0)+1)) {
+              const reverse = follow(current, anchor.frame, restored, anchor.pose);
+              if (reverse && reverse.points.length >= 4 &&
+                  Math.hypot(reverse.x-anchor.pose.x, reverse.y-anchor.pose.y) <= 3/SIDE &&
+                  Math.abs(Math.log(reverse.width/anchor.pose.width)) <= .06 &&
+                  Math.abs(reverse.angle-anchor.pose.angle) <= .06) {
+                tracked = restored;
+                recovered = true;
+              }
+            }
+          }
+          this.debug.set("tracking", { local: recovered ? "keyframe" : stationary ? "stationary" : tracked ? "flow" : "lost", neuralAgeMs: Math.round(now - this.confirmedAt), points: tracked?.points.length ?? 0 });
           if (tracked && now - this.confirmedAt <= MAX_TRACK_AGE) {
             this.pose = tracked;
             // Keep the stationary anchor pixels, preventing cumulative drift.
-            if (!stationary) this.previous = current;
+            if (!stationary || recovered) this.previous = current;
+            this.locallyTracked = true;
             this.lastGoodPoseAt = now;
             this.poseHidden = false;
           } else {
@@ -501,8 +533,10 @@ export class PhysicalObjectFallback {
     }
     if (!this.scanBusy && now >= this.nextScan) void this.scan(this.epoch);
     if (this.active && this.pose && this.previous) {
-      if (this.poseHidden) this.active.group.visible = false;
-      else this.renderPose(this.active, this.pose, this.previous.rect);
+      if (this.poseHidden) {
+        this.active.group.visible = false;
+        this.debug.set("overlay", "hidden / reacquiring");
+      } else this.renderPose(this.active, this.pose, this.previous.rect);
       this.active.overlay.update(elapsed);
     }
   }
@@ -510,12 +544,17 @@ export class PhysicalObjectFallback {
   private renderPose(active: Active, pose: Pose, rect: Rect) {
     const video = this.video.getBoundingClientRect();
     const canvas = this.renderCanvas.getBoundingClientRect();
-    if (!video.width || !canvas.width || !canvas.height || !rect.w || !rect.h) { active.group.visible = false; return; }
+    const hide = (reason: string) => {
+      active.group.visible = false;
+      this.debug.set("pose", reason);
+      this.debug.set("overlay", "hidden / " + reason);
+    };
+    if (!video.width || !canvas.width || !canvas.height || !rect.w || !rect.h) { hide("viewport unavailable"); return; }
     const x = (video.left - canvas.left + (pose.x - rect.x) / rect.w * video.width) / canvas.width;
     const y = (video.top - canvas.top + (pose.y - rect.y) / rect.h * video.height) / canvas.height;
     const width = pose.width / rect.w * video.width / canvas.width;
     if (x < -0.1 || x > 1.1 || y < -0.1 || y > 1.1 || width < 0.06 || width > 1.6) {
-      active.group.visible = false; return;
+      hide("outside viewport"); return;
     }
     // Fit in normalized camera-ray space rather than a fixed-depth billboard.
     // The source image width is one unit: relative depth changes as we approach.
@@ -529,11 +568,21 @@ export class PhysicalObjectFallback {
     const reference = pose.referenceRect;
     const centerX = reference.x + reference.w / 2;
     const centerY = reference.y + reference.h / 2;
-    const solved = solveRelativePose(pose.pairs.map(pair => ({
+    const rayPairs = pose.pairs.map(pair => ({
       from: { x: (pair.from.x - centerX) / reference.w, y: (pair.from.y - centerY) / reference.w },
       to: ray(pair.to),
-    })));
-    if (!solved) { this.debug.set("pose", "rejected"); active.group.visible = false; return; }
+    }));
+    const primary = solveRelativePose(rayPairs);
+    // A narrow set of surviving, independently tracked points can verify a
+    // frontal prior even when it cannot solve a new perspective pose.
+    const solved = primary ?? (active.announced && this.locallyTracked ?
+      solveTrackedFrontal(ray(pose), ray({ x: pose.x + pose.width*Math.cos(pose.angle),
+        y: pose.y + pose.width*Math.sin(pose.angle) }), rayPairs) : null);
+    if (!solved) {
+      hide("pose rejected");
+      this.nextScan = Math.min(this.nextScan, performance.now());
+      return;
+    }
 
     // Use a stable reference unit for the relative camera pose
     // from the actual projection clipping range (not a fixed camera distance).
@@ -543,7 +592,7 @@ export class PhysicalObjectFallback {
     const scale = Math.max(1, near * 12);
     const [tx, ty, tz] = solved.translation;
     if (!Number.isFinite(scale) || tz * scale <= near * 1.1 || (Number.isFinite(far) && tz * scale >= far * 0.95)) {
-      active.group.visible = false; return;
+      hide("depth outside clipping range"); return;
     }
     const local = new THREE.Vector3(tx * scale, -ty * scale, -tz * scale).applyMatrix4(this.camera.matrixWorld);
     const [rx, ry, rz] = solved.right, [dx, dy, dz] = solved.down, [nx, ny, nz] = solved.normal;
@@ -562,10 +611,10 @@ export class PhysicalObjectFallback {
       active.group.scale.setScalar(scale);
     }
     active.group.visible = active.ready;
+    this.debug.set("pose", primary ? solved.kind : "tracked frontal");
+    this.debug.set("overlay", active.ready ? "visible / recognized" : "waiting for video");
     if (active.ready && !active.announced) {
       active.announced = true;
-      this.debug.set("overlay", "visible / recognized");
-      this.debug.set("pose", solved.kind);
       this.callbacks.onTargetFound(active.index);
     }
   }
