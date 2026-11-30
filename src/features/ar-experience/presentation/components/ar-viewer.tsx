@@ -121,7 +121,7 @@ export function ArViewer({
         <BackLink href={backHref} label={t(artwork ? "ar.common.work" : "ar.common.gallery")} className="text-white/64 hover:text-white" />
       </div>
 
-      <div className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-30 sm:right-6"><ArLanguageSwitcher /><div className="mt-2 flex gap-2 text-xs text-amber-200"><a href="?tracking=physical" className="underline">{language === "vi" ? "Vật thật" : "Object"}</a><a href="?tracking=planar" className="underline">{language === "vi" ? "Ảnh phẳng" : "Image"}</a></div></div>
+      <div className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-30 sm:right-6"><ArLanguageSwitcher /></div>
 
       {cameraPermissionIssue && (
         <div className="absolute inset-0 z-50 flex items-end justify-center bg-black/70 p-4 backdrop-blur-sm sm:items-center">

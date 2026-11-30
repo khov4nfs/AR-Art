@@ -69,7 +69,7 @@ export class PhysicalCameraEngine implements ArEngine {
       video.addEventListener("resize", resize);
       const lost = (event: Event) => {
         event.preventDefault();
-        callbacks.onError(new Error("AR graphics context lost. Restart the scanner or use image mode."));
+        callbacks.onError(new Error("AR graphics context lost. Restart the scanner."));
         void this.stop();
       };
       canvas.addEventListener("webglcontextlost", lost);

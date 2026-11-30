@@ -91,3 +91,19 @@ test("original-context descriptors can recover the same masked coordinates witho
   assert.equal(match?.index,7);
   assert.equal(match?.pairs.length,12);
 });
+
+
+test("single matcher accepts a full-photo match only with consistent foreground support", () => {
+  const full = {x:0,y:0,w:1,h:1};
+  const points = Array.from({length:24},(_,i)=>({x:.12+i%4*.24,y:.10+Math.floor(i/4)*.15}));
+  const scenePatches = points.map((p,i)=>({...p,foreground:i<16,vector:Float32Array.from({length:25},(_,j)=>i===j?1:0)}));
+  const patches = scenePatches.filter(p=>p.foreground).map(p=>({...p,vector:Float32Array.from({length:25},(_,j)=>j===24?1:0)}));
+  const reference = {index:3,rect:full,patches,scenePatches};
+  const frame = scenePatches.map(p=>({...p,x:p.x*.9+.05,y:p.y*.9+.05}));
+  const match=choosePhysicalMatch([reference],frame);
+  assert.equal(match?.index,3);
+  assert.equal(match?.strategy,"photo");
+  const noObject=scenePatches.map(p=>({...p,foreground:false}));
+  assert.equal(choosePhysicalMatch([{...reference,scenePatches:noObject}],frame),null);
+  assert.equal(choosePhysicalMatch([reference,{...reference,index:4}],frame),null);
+});

@@ -31,7 +31,7 @@ export function verifyArUploadToken(mediaPath: string, token: string): boolean {
 function artworkPaths(artwork: Artwork): string[] {
   return [
     artwork.targetImagePath,
-    artwork.targetFilePath,
+    ...(artwork.targetFilePath ? [artwork.targetFilePath] : []),
     ...(artwork.arConfig.foregroundPath ? [artwork.arConfig.foregroundPath] : []),
     ...(artwork.overlayPath ? [artwork.overlayPath] : []),
     ...(artwork.arConfig.layers ?? []).map(layer => layer.assetPath).filter((p): p is string => Boolean(p)),
@@ -62,7 +62,7 @@ export class LocalArtworkStorage implements ArtworkStorage {
   getPublicUrls(artwork: Artwork) {
     return {
       targetImageUrl: arPublicMediaUrl(artwork.targetImagePath),
-      targetFileUrl: arPublicMediaUrl(artwork.targetFilePath),
+      targetFileUrl: artwork.targetFilePath ? arPublicMediaUrl(artwork.targetFilePath) : "",
       overlayUrl: artwork.overlayPath ? arPublicMediaUrl(artwork.overlayPath) : null,
       arAssetUrls: Object.fromEntries(artworkPaths(artwork)
         .filter(x => x !== artwork.targetImagePath && x !== artwork.targetFilePath && x !== artwork.overlayPath)

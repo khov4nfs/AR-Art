@@ -137,7 +137,7 @@ export function fitPhysicalPose(pairs, rect, stats = {}) {
     pairs: best.map(p => ({ from: { x: p.from.x, y: p.from.y }, to: p.to })) };
 }
 
-export function matchPhysicalReference(reference, frame, stats = {}) {
+export function matchPhysicalReference(reference, frame, stats = {}, scene = false) {
   const refs = reference.patches;
   const pairs = [];
   stats.referencePatches = refs.length;
@@ -157,16 +157,39 @@ export function matchPhysicalReference(reference, frame, stats = {}) {
     pairs.push({ from: refs[i], to: { x: frame[j].x, y: frame[j].y }, score: row[j] });
   }
   stats.bestCosine = Math.max(...similarity.map(row => Math.max(...row)));
-  return fitPhysicalPose(pairs, reference.rect, stats);
+  if (!scene) return fitPhysicalPose(pairs, reference.rect, stats);
+  // Full-image context is only a second matching strategy, never an
+  // independent background target. Bound geometry work and require an
+  // internally consistent set of object points even on a printed image.
+  const ranked = pairs.sort((a,b) => Number(Boolean(b.from.foreground)) - Number(Boolean(a.from.foreground)) || b.score - a.score).slice(0, 96);
+  if (ranked.length < 12) { stats.reason = "too_few_scene_pairs"; return null; }
+  const scenePose = fitPhysicalPose(ranked, reference.rect, stats);
+  if (!scenePose || scenePose.score < .65 || scenePose.pairs.length < 12) { stats.reason = "scene_geometry"; return null; }
+  const accepted = new Set(scenePose.pairs.map(p => p.from.x + ":" + p.from.y));
+  const objectPairs = ranked.filter(p => p.from.foreground && accepted.has(p.from.x + ":" + p.from.y));
+  stats.objectInliers = objectPairs.length;
+  const foregroundPose = fitPhysicalPose(objectPairs, reference.rect, {});
+  if (!foregroundPose) { stats.reason = "scene_without_object_support"; return null; }
+  stats.reason = "photo_with_object_support";
+  return foregroundPose;
 }
 
 export function choosePhysicalMatch(references, frame, diagnostics = {}) {
   diagnostics.references = [];
   const matches = references.map(ref => {
     const stats = { index: ref.index };
-    const match = matchPhysicalReference(ref, frame, stats);
+    const object = matchPhysicalReference(ref, frame, stats);
+    let match = object;
+    let strategy = "object";
+    if ((!object || object.score < .43) && ref.scenePatches?.length) {
+      const photoStats = {};
+      stats.photo = photoStats;
+      const photo = matchPhysicalReference({ ...ref, patches: ref.scenePatches }, frame, photoStats, true);
+      if (photo && (!object || photo.score > object.score)) { match = photo; strategy = "photo"; }
+    }
+    stats.strategy = strategy;
     diagnostics.references.push(stats);
-    return match && { ...match, index: ref.index };
+    return match && { ...match, index: ref.index, strategy };
   }).filter(Boolean).sort((a, b) => b.score - a.score);
   diagnostics.bestScore = matches[0]?.score ?? 0;
   if (!matches.length || matches[0].score < 0.43) { diagnostics.reason = matches.length ? "low_score" : "no_geometric_match"; return null; }

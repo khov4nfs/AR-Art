@@ -61,14 +61,19 @@ self.onmessage = async ({ data }) => {
       // DINO patch embeddings include surrounding visual context. Keep an
       // original-context descriptor at the same masked coordinates as well as
       // the neutral-background descriptor. Never admit background-only patches.
+      let scenePatches;
       if (data.frame.originalRgba) {
         const contextual = await features({ ...data.frame, rgba: data.frame.originalRgba });
         const byPosition = new Map(contextual.map(p => [p.x + ":" + p.y, p.vector]));
         for (const patch of patches) patch.contextVector = byPosition.get(patch.x + ":" + patch.y);
         background.contextPatches = patches.filter(p => p.contextVector).length;
+        // Same DINO inference and coordinates; complete photo can help a
+        // printed/screen image, but only foreground-supported matches pass.
+        const foreground = new Set(patches.map(p => p.x + ":" + p.y));
+        scenePatches = contextual.map(p => ({ ...p, foreground: foreground.has(p.x + ":" + p.y) }));
       }
       background.maskSource = "segmented-object";
-      if (patches.length >= 8) references.push({ index: data.index, rect: data.frame.rect, patches });
+      if (patches.length >= 8) references.push({ index: data.index, rect: data.frame.rect, patches, scenePatches });
       self.postMessage({ id: data.id, ok: true, diagnostics: { ...background, index: data.index, referencePatches: patches.length, accepted: patches.length >= 8, ms: Math.round(performance.now() - started) } });
     } else if (data.kind === "scan") {
       const diagnostics = { reason: "no_references" };

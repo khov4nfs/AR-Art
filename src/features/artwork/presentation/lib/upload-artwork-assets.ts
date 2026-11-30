@@ -20,15 +20,18 @@ async function upload(slot: SignedUploadSlot, body: File | Blob, contentType: st
 
 export async function uploadArtworkAssets(
   session: ArtworkUploadSession,
-  input: { targetImage: File; targetMind: Blob; foreground?: File; overlay?: File; spatialLayers: File[] },
+  input: { targetImage: File; targetMind?: Blob; foreground?: File; overlay?: File; spatialLayers: File[] },
   onStep: (step: number) => void,
 ) {
   let step = 1;
   onStep(step);
   await upload(session.uploads.targetImage, input.targetImage, input.targetImage.type);
 
-  onStep(++step);
-  await upload(session.uploads.targetMind, input.targetMind, "application/octet-stream");
+  if (session.uploads.targetMind) {
+    if (!input.targetMind) throw new Error("Legacy tracking file is missing; refresh the application before publishing.");
+    onStep(++step);
+    await upload(session.uploads.targetMind, input.targetMind, "application/octet-stream");
+  }
 
   if (session.uploads.foreground) {
     if (!input.foreground) throw new Error("Foreground reference is missing.");

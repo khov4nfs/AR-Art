@@ -2,18 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { browserTrackingMode } from "@/features/ar-experience/domain/tracking-mode";
 import { ArSession } from "@/features/ar-experience/application/use-cases/create-ar-session";
 import type {
   ArExperienceConfig,
   ArExperienceStatus,
 } from "@/features/ar-experience/domain/ar-experience";
-import {
-  MindArImageEngine,
-  preloadMindArRuntime,
-} from "@/features/ar-experience/infrastructure/mindar/mindar-image-engine";
 
-const RUNTIME_TIMEOUT_MS = 15_000;
 const CAMERA_PERMISSION_TIMEOUT_MS = 8_000;
 const IOS_CAMERA_RELEASE_DELAY_MS = 180;
 
@@ -27,23 +21,6 @@ class CameraPermissionFlowError extends Error {
     super(message);
     this.name = "CameraPermissionFlowError";
   }
-}
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string) {
-  return new Promise<T>((resolve, reject) => {
-    const timeout = window.setTimeout(() => reject(new Error(message)), timeoutMs);
-
-    promise.then(
-      (value) => {
-        window.clearTimeout(timeout);
-        resolve(value);
-      },
-      (cause) => {
-        window.clearTimeout(timeout);
-        reject(cause);
-      },
-    );
-  });
 }
 
 function describeCameraError(cause: unknown) {
@@ -145,17 +122,10 @@ export function useArExperience(config: ArExperienceConfig, onRecognized?: (inde
   const sessionRef = useRef<ArSession | null>(null);
   const startInFlightRef = useRef(false);
   const generationRef = useRef(0);
-  const runtimePromiseRef = useRef<Promise<void> | null>(null);
   const [status, setStatus] = useState<ArExperienceStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [cameraPermissionIssue, setCameraPermissionIssue] =
     useState<CameraPermissionIssue>(null);
-
-  useEffect(() => {
-    if (browserTrackingMode() === "physical") return;
-    runtimePromiseRef.current = preloadMindArRuntime();
-    runtimePromiseRef.current.catch(() => undefined);
-  }, []);
 
   const start = useCallback(
     async (container: HTMLElement) => {
@@ -174,20 +144,8 @@ export function useArExperience(config: ArExperienceConfig, onRecognized?: (inde
         // Keep the first browser request tied to the explicit user gesture.
         // On older iOS Safari versions this may reject immediately or never
         // show a permission prompt, so requestCameraPermission has a timeout.
-        const mode = browserTrackingMode();
-        permissionStream = await requestCameraPermission(mode === "physical");
+        permissionStream = await requestCameraPermission(true);
         if (cancelled()) { releaseStream(permissionStream); return; }
-        if (mode !== "physical") {
-        const runtimePromise =
-          runtimePromiseRef.current ?? preloadMindArRuntime();
-        runtimePromiseRef.current = runtimePromise;
-
-        await withTimeout(
-          runtimePromise,
-          RUNTIME_TIMEOUT_MS,
-          "The AR engine took too long to load on Safari. Reload the page and try again.",
-        );
-        }
 
         releaseStream(permissionStream);
         permissionStream = null;
@@ -197,9 +155,8 @@ export function useArExperience(config: ArExperienceConfig, onRecognized?: (inde
         });
 
         if (cancelled()) return;
-        const engine = mode === "physical"
-          ? new (await import("@/features/ar-experience/infrastructure/physical/physical-camera-engine")).PhysicalCameraEngine()
-          : new MindArImageEngine();
+        const { PhysicalCameraEngine } = await import("@/features/ar-experience/infrastructure/physical/physical-camera-engine");
+        const engine = new PhysicalCameraEngine();
         if (cancelled()) { await engine.stop(); return; }
         const session = new ArSession(engine);
         sessionRef.current = session;

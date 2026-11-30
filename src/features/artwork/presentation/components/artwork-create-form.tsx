@@ -26,7 +26,6 @@ import { EverieBrand } from "@/components/atoms/everie-brand";
 import { Input } from "@/components/atoms/input";
 import type { ArtworkUploadSession } from "@/features/artwork/domain/artwork";
 import {
-  ARTWORK_UPLOAD_MAX_FILE_SIZE,
   artworkCreateFormSchema,
   type ArtworkCreateFormValues,
 } from "@/features/artwork/domain/artwork-create-form-schema";
@@ -34,7 +33,6 @@ import { isPackedAlphaVideoName, validateOriginalVideo, videoNeedsConversion } f
 import { convertVideoForAr } from "@/features/artwork/presentation/lib/convert-video-for-ar";
 import { ArCompositionPreview } from "@/features/artwork/presentation/components/ar-composition-preview";
 import { segmentForeground } from "@/features/artwork/presentation/lib/segment-foreground";
-import { compileMindTarget } from "@/features/artwork/presentation/lib/compile-mind-target";
 import { extractImageTarget } from "@/features/artwork/presentation/lib/extract-image-target";
 import { computeBrowserFileSha256, validateTargetImageUniqueness } from "@/features/artwork/presentation/lib/image-hash";
 import { readImageAspectRatio } from "@/features/artwork/presentation/lib/read-image-aspect-ratio";
@@ -114,8 +112,8 @@ export function ArtworkCreateForm({
 }) {
   const { t, language } = useLanguage();
   const [workflow, dispatch] = useReducer(workflowReducer, initialWorkflowState);
-  // Keep the exact compiled target and draft within this form after a failed upload.
-  const pendingUpload = useRef<{ values: ArtworkCreateFormValues; session: ArtworkUploadSession; targetMind: Blob; foreground: File; uploadsComplete: boolean } | null>(null);
+  // Keep the exact object reference and draft within this form after a failed upload.
+  const pendingUpload = useRef<{ values: ArtworkCreateFormValues; session: ArtworkUploadSession; foreground: File; uploadsComplete: boolean } | null>(null);
   const [submitIntent, setSubmitIntent] = useState<"draft" | "publish" | null>(null);
   const [targetError, setTargetError] = useState<string | null>(null);
   const [trackingReference, setTrackingReference] = useState<File | null>(null);
@@ -242,6 +240,7 @@ export function ArtworkCreateForm({
         targetImageExtension: fileExtension(values.targetImage),
         targetImageHash,
         hasForeground: true,
+        trackingEngine: "object",
         targetAspectRatio,
         arMode: "spatial_layers",
         creationFlow: "image-video",
@@ -322,27 +321,20 @@ export function ArtworkCreateForm({
         if (!foreground) throw new Error("Object segmentation is not ready.");
         const targetAspectRatio = await readImageAspectRatio(values.targetImage);
         const layerAspectRatios = await Promise.all(values.spatialLayers.map((layer) => readVideoAspectRatio(layer.file)));
-        setStage("ar.create.workflowArtwork");
-        const targetMind = await compileMindTarget(values.targetImage, (value) =>
-          dispatch({ type: "compiler-progress", value }),
-        );
-        if (targetMind.size > ARTWORK_UPLOAD_MAX_FILE_SIZE) {
-          throw new Error("The compiled tracking file is larger than the 6 MB MVP limit.");
-        }
         setStage("ar.create.workflowUploadPrep");
         const targetHash = await computeBrowserFileSha256(values.targetImage);
         const session = await createSession(values, targetAspectRatio, layerAspectRatios, targetHash);
-        pending = { values, session, targetMind, foreground, uploadsComplete: false };
+        if (session.uploads.targetMind || !session.uploads.foreground) throw new Error("Server does not support object recognition uploads. Update the server and reload.");
+        pending = { values, session, foreground, uploadsComplete: false };
         pendingUpload.current = pending;
       }
-      const { session, targetMind } = pending;
+      const { session } = pending;
       if (!pending.uploadsComplete) {
         setStage("ar.create.workflowUploading");
         await uploadArtworkAssets(
           session,
           {
             targetImage: values.targetImage,
-            targetMind,
             foreground: pending.foreground,
             spatialLayers: values.spatialLayers.map((layer) => layer.file),
           },
