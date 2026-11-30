@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
 import QRCode from "qrcode";
 import {
@@ -113,6 +113,8 @@ export function ArtworkCreateForm({
 }) {
   const { t, language } = useLanguage();
   const [workflow, dispatch] = useReducer(workflowReducer, initialWorkflowState);
+  // Keep the exact compiled target and draft within this form after a failed upload.
+  const pendingUpload = useRef<{ values: ArtworkCreateFormValues; session: ArtworkUploadSession; targetMind: Blob; uploadsComplete: boolean } | null>(null);
   const [submitIntent, setSubmitIntent] = useState<"draft" | "publish" | null>(null);
   const [targetError, setTargetError] = useState<string | null>(null);
   const [trackingReference, setTrackingReference] = useState<File | null>(null);
@@ -235,8 +237,8 @@ export function ArtworkCreateForm({
       }),
     });
 
-    const data = (await response.json()) as ArtworkUploadSession & { error?: string };
-    if (!response.ok) throw new Error(data.error ?? "Unable to prepare uploads.");
+    const data = await response.json().catch(() => null) as (ArtworkUploadSession & { error?: string }) | null;
+    if (!response.ok || !data?.artworkId || !data.uploads) throw new Error(data?.error ?? `HTTP ${response.status}`);
     return data;
   }
 
@@ -246,14 +248,14 @@ export function ArtworkCreateForm({
       method: "POST",
       headers: authHeaders,
     });
-    const data = (await response.json()) as {
+    const data = await response.json().catch(() => null) as {
       sharePath?: string;
       arPath?: string;
       error?: string;
-    };
+    } | null;
 
-    if (!response.ok || !data.sharePath || !data.arPath) {
-      throw new Error(data.error ?? "Unable to publish artwork.");
+    if (!response.ok || !data?.sharePath || !data.arPath) {
+      throw new Error(data?.error ?? `HTTP ${response.status}`);
     }
 
     const shareUrl = new URL(data.sharePath, window.location.origin).toString();
@@ -276,39 +278,52 @@ export function ArtworkCreateForm({
   async function runWorkflow(values: ArtworkCreateFormValues, intent: "draft" | "publish") {
     dispatch({ type: "start" });
 
+    let stage = "ar.create.workflowCheck";
+    const setStage = (key: string) => {
+      stage = key;
+      dispatch({ type: "message", message: key });
+    };
     try {
-      dispatch({ type: "message", message: "ar.create.workflowCheck" });
-      const targetAspectRatio = await readImageAspectRatio(values.targetImage);
-      const layerAspectRatios = await Promise.all(values.spatialLayers.map((layer) => readVideoAspectRatio(layer.file)));
-
-      dispatch({ type: "message", message: "ar.create.workflowArtwork" });
-      const targetMind = await compileMindTarget(values.targetImage, (value) =>
-        dispatch({ type: "compiler-progress", value }),
-      );
-
-      if (targetMind.size > ARTWORK_UPLOAD_MAX_FILE_SIZE) {
-        throw new Error("The compiled tracking file is larger than the 6 MB MVP limit.");
+      setStage("ar.create.workflowCheck");
+      const prior = pendingUpload.current;
+      const same = prior && prior.values.targetImage === values.targetImage &&
+        prior.values.title === values.title && prior.values.artistName === values.artistName &&
+        prior.values.spatialLayers.length === values.spatialLayers.length &&
+        prior.values.spatialLayers.every((layer, i) => layer.file === values.spatialLayers[i].file &&
+          layer.x === values.spatialLayers[i].x && layer.y === values.spatialLayers[i].y &&
+          layer.depth === values.spatialLayers[i].depth && layer.scale === values.spatialLayers[i].scale &&
+          layer.animation === values.spatialLayers[i].animation && layer.blendMode === values.spatialLayers[i].blendMode);
+      let pending = same ? prior : null;
+      if (!pending) {
+        const targetAspectRatio = await readImageAspectRatio(values.targetImage);
+        const layerAspectRatios = await Promise.all(values.spatialLayers.map((layer) => readVideoAspectRatio(layer.file)));
+        setStage("ar.create.workflowArtwork");
+        const targetMind = await compileMindTarget(values.targetImage, (value) =>
+          dispatch({ type: "compiler-progress", value }),
+        );
+        if (targetMind.size > ARTWORK_UPLOAD_MAX_FILE_SIZE) {
+          throw new Error("The compiled tracking file is larger than the 6 MB MVP limit.");
+        }
+        setStage("ar.create.workflowUploadPrep");
+        const targetHash = await computeBrowserFileSha256(values.targetImage);
+        const session = await createSession(values, targetAspectRatio, layerAspectRatios, targetHash);
+        pending = { values, session, targetMind, uploadsComplete: false };
+        pendingUpload.current = pending;
       }
-
-      dispatch({ type: "message", message: "ar.create.workflowUploadPrep" });
-      const targetHash = await computeBrowserFileSha256(values.targetImage);
-      const session = await createSession(
-        values,
-        targetAspectRatio,
-        layerAspectRatios,
-        targetHash,
-      );
-
-      dispatch({ type: "message", message: "ar.create.workflowUploading" });
-      await uploadArtworkAssets(
-        session,
-        {
-          targetImage: values.targetImage,
-          targetMind,
-          spatialLayers: values.spatialLayers.map((layer) => layer.file),
-        },
-        (value) => dispatch({ type: "upload-step", value }),
-      );
+      const { session, targetMind } = pending;
+      if (!pending.uploadsComplete) {
+        setStage("ar.create.workflowUploading");
+        await uploadArtworkAssets(
+          session,
+          {
+            targetImage: values.targetImage,
+            targetMind,
+            spatialLayers: values.spatialLayers.map((layer) => layer.file),
+          },
+          (value) => dispatch({ type: "upload-step", value }),
+        );
+        pending.uploadsComplete = true;
+      }
 
       if (intent === "draft") {
         const result: PublishResult = {
@@ -318,19 +333,21 @@ export function ArtworkCreateForm({
           arUrl: null,
           qrDataUrl: null,
         };
+        pendingUpload.current = null;
         dispatch({ type: "success", result });
         onCreated?.(result.productId);
         return;
       }
 
-      dispatch({ type: "message", message: "ar.create.workflowPublishing" });
+      setStage("ar.create.workflowPublishing");
       const result = await publishArtwork(session);
+      pendingUpload.current = null;
       dispatch({ type: "success", result });
       onCreated?.(result.productId);
     } catch (cause) {
       dispatch({
         type: "error",
-        message: cause instanceof Error ? cause.message : "Unable to publish artwork.",
+        message: "AR workflow [" + stage + "]: " + (cause instanceof Error ? cause.message : "Unable to publish artwork."),
       });
     }
   }

@@ -25,6 +25,23 @@ export function localizedArFormError(
   fallback: string,
 ): string | undefined {
   if (!message) return undefined;
+  const workflow = /^AR workflow \[(ar\.create\.workflow[A-Za-z]+)\]: (.*)$/s.exec(message);
+  if (workflow) {
+    const detail = workflow[2];
+    const known: Record<string, string> = {
+      "Authentication required.": "Phiên đăng nhập hoặc domain demo không hợp lệ. Kiểm tra đăng nhập và SITE_URL của máy chủ.",
+      "Sign in to EVERIE.": "Phiên đăng nhập hoặc domain demo không hợp lệ. Kiểm tra đăng nhập và SITE_URL của máy chủ.",
+      "One or more artwork files did not finish uploading.": "Một hoặc nhiều file chưa tải xong.",
+      "Unable to read the AR video.": "Trình duyệt không đọc được video.",
+      "Unable to read the AR video\x27s dimensions.": "Trình duyệt không đọc được kích thước video.",
+      "The compiled tracking file is larger than the 6 MB MVP limit.": "File nhận diện ảnh vượt quá 6 MB.",
+    };
+    if (language === "en") return `${t(workflow[1])}: ${detail}`;
+    const safeDetail = detail.replace(/\s+\(HTTP \d{3}; [a-z0-9]+\)$/i, "");
+    const key = validationKeys[safeDetail];
+    const translated = key ? t(key) : known[safeDetail] ?? (/^The current Everie MVP supports up to \d+ published products\.$/.test(safeDetail) ? "Đã đạt giới hạn số sản phẩm được phép đăng." : null);
+    return `${t(workflow[1])}: ${translated ?? detail}`;
+  }
   const transport = /^Video conversion request failed \((init|chunk|finish), (HTTP \d{3}|network)\)\.$/.exec(message);
   if (transport && language === "vi") {
     const steps = { init: "khởi tạo", chunk: "tải video lên", finish: "chuyển đổi" } as const;

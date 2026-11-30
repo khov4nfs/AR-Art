@@ -242,3 +242,11 @@ test("Vietnamese video conversion errors preserve failing step and HTTP status",
   assert.match(translate("The server could not convert this video. Check the original file.") ?? "", /FFmpeg/);
   assert.match(translate("Video converter is busy. Please try again shortly.") ?? "", /đang bận/);
 });
+
+test("publish workflow preserves stage and backend error in Vietnamese", () => {
+  const translate = (message: string) => localizedArFormError(message, "vi", key => vi[key], "ar.create.errorPublish");
+  assert.match(translate("AR workflow [ar.create.workflowUploadPrep]: Authentication required.") ?? "", /SITE_URL/);
+  assert.match(translate("AR workflow [ar.create.workflowArtwork]: MindAR compiler loading timed out.") ?? "", /MindAR compiler loading timed out/);
+  assert.match(translate("AR workflow [ar.create.workflowUploading]: Upload failed. (HTTP 502; mp4)") ?? "", /HTTP 502/);
+  assert.match(translate("AR workflow [ar.create.workflowPublishing]: The current Everie MVP supports up to 10 published products.") ?? "", /giới hạn/);
+});

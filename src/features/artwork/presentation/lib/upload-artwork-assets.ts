@@ -14,7 +14,7 @@ async function upload(slot: SignedUploadSlot, body: File | Blob, contentType: st
   });
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(payload?.error ?? "Upload failed.");
+    throw new Error(`${payload?.error ?? "Upload failed."} (HTTP ${response.status}; ${slot.path.split("/").at(-1)?.split(".").at(-1) ?? "asset"})`);
   }
 }
 
