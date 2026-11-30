@@ -2,9 +2,9 @@ import { segmentForeground } from "./segment-foreground";
 
 // Only for legacy products that have no persisted foreground.png. The source
 // bytes and segmentation schema determine the key; never cache camera frames.
-const CACHE = "everie-ar-legacy-foreground-v1-sam-5850ab45";
+const CACHE = "everie-ar-legacy-foreground-v2-512-sam-5850ab45";
 const LIMIT = 6;
-export async function cachedLegacyForeground(source: Blob, signal: AbortSignal): Promise<Blob> {
+export async function cachedLegacyForeground(source: Blob, signal: AbortSignal, onProgress?: (stage: string) => void): Promise<Blob> {
   let cache: Cache | undefined;
   let key: string | undefined;
   try {
@@ -21,7 +21,9 @@ export async function cachedLegacyForeground(source: Blob, signal: AbortSignal):
     }
   } catch { /* cache is optional */ }
   if (signal.aborted) throw new Error("Object segmentation cancelled");
-  const result = await segmentForeground(source, signal);
+  // Scanner only needs a 224px mask; limit legacy postprocessed masks
+  // to 512px. New uploads retain their original 1024px quality.
+  const result = await segmentForeground(source, signal, { maxSide: 512, onProgress });
   if (cache && key && !signal.aborted) {
     try {
       await cache.put(key, new Response(result, {headers: {"Content-Type":"image/png"}}));

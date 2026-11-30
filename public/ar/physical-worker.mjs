@@ -1,4 +1,5 @@
 import { maskedPatches } from "./foreground-mask.mjs";
+import { configureRuntime, modelOptions } from "./low-memory-runtime.mjs";
 import { referenceKey, readReferenceFeatures, writeReferenceFeatures } from "./reference-feature-cache.mjs";
 import { normalizedPatches, choosePhysicalMatch } from "./physical-match.mjs";
 
@@ -16,13 +17,9 @@ async function getRuntime() {
     report("runtime_import");
     const base = new URL(ASSET_BASE, self.location.origin).href;
     const { AutoModel, Tensor, env } = await import(base + "runtime/transformers.min.js");
-    env.allowLocalModels = true;
-    env.allowRemoteModels = false;
-    env.localModelPath = base + "models/";
-    env.backends.onnx.wasm.numThreads = 1;
-    env.backends.onnx.wasm.wasmPaths = base + "runtime/";
+    configureRuntime(env, base);
     report("model_loading");
-    const model = await AutoModel.from_pretrained(MODEL_ID, { local_files_only: true, device: "wasm", dtype: "q8" });
+    const model = await AutoModel.from_pretrained(MODEL_ID, modelOptions());
     report("model_ready");
     return { model, Tensor };
   })();
@@ -61,6 +58,7 @@ self.onmessage = async ({ data }) => {
       // Initialize DINO before the camera/renderer even on a cache hit.
       // Cache only published reference descriptors, never live camera frames.
       await getRuntime();
+      report("reference_cache");
       const key = await referenceKey(data.frame).catch(() => null);
       const cached = await readReferenceFeatures(key);
       if (cached) {

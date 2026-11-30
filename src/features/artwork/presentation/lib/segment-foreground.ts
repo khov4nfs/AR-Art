@@ -2,7 +2,7 @@ import { hasObjectAlpha } from "@/features/artwork/domain/foreground-alpha";
 
 /** Generate a full-frame RGBA reference, preserving the original aspect
  * ratio and pixel coordinates. Used at upload and for legacy references. */
-export async function segmentForeground(source: Blob, signal?: AbortSignal): Promise<File> {
+export async function segmentForeground(source: Blob, signal?: AbortSignal, options: { maxSide?: number; onProgress?: (stage: string) => void } = {}): Promise<File> {
   const url = URL.createObjectURL(source);
   let worker: Worker | undefined;
   try {
@@ -11,7 +11,7 @@ export async function segmentForeground(source: Blob, signal?: AbortSignal): Pro
     await image.decode();
     if (signal?.aborted) throw new Error("Object segmentation cancelled");
     const canvas = document.createElement("canvas");
-    const factor = Math.min(1, 1024 / Math.max(image.naturalWidth, image.naturalHeight));
+    const factor = Math.min(1, (options.maxSide ?? 1024) / Math.max(image.naturalWidth, image.naturalHeight));
     canvas.width = Math.max(1, Math.round(image.naturalWidth * factor));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * factor));
     const ctx = canvas.getContext("2d");
@@ -33,6 +33,7 @@ export async function segmentForeground(source: Blob, signal?: AbortSignal): Pro
       const timeout = window.setTimeout(() => finish(new Error("Object segmentation timed out")), 120000);
       signal?.addEventListener("abort", abort, { once: true });
       w.onmessage = ({ data }) => {
+        if (data.kind === "progress") { options.onProgress?.(data.stage); return; }
         if (data.ok) finish(null, new Uint8Array(data.alpha));
         else finish(new Error(data.error ?? "Object segmentation failed"));
       };

@@ -1,8 +1,12 @@
-/** Opt-in local diagnostics. No camera pixels, image URLs or user data are recorded. */
+import { readStartupCheckpoint, writeStartupCheckpoint, type StartupCheckpoint } from "@/features/ar-experience/domain/startup-checkpoint";
+
+/** Opt-in diagnostic panel. A single local startup phase survives browser reloads; no camera pixels, URLs or user data are recorded. */
 export class PhysicalDebug {
   private panel: HTMLElement | null = null;
   private output: HTMLPreElement | null = null;
   private readonly entries: Record<string, string> = {};
+  private phase = "reference_start";
+  private startupPending = false;
 
   constructor() {
     if (new URLSearchParams(window.location.search).get("debug") !== "1") return;
@@ -18,6 +22,10 @@ export class PhysicalDebug {
     this.panel = panel;
     this.output = pre;
     this.set("state", "waiting");
+    try {
+      const previous = readStartupCheckpoint(window.localStorage);
+      if (previous?.state === "pending") this.set("previous interrupted startup", previous.phase);
+    } catch { /* optional storage */ }
   }
 
   set(key: string, value: unknown) {
@@ -26,7 +34,21 @@ export class PhysicalDebug {
     this.output.textContent = Object.entries(this.entries).map(([k,v]) => k + ": " + v).join("\n");
   }
 
+  startup(phase: string) {
+    this.phase = phase;
+    this.startupPending = true;
+    this.set("startup", phase);
+    try { writeStartupCheckpoint(window.localStorage, phase, "pending"); } catch { /* optional storage */ }
+  }
+
+  finishStartup(state: Exclude<StartupCheckpoint["state"], "pending">) {
+    if (!this.startupPending) return;
+    this.startupPending = false;
+    try { writeStartupCheckpoint(window.localStorage, this.phase, state); } catch { /* optional storage */ }
+  }
+
   dispose() {
+    this.finishStartup("stopped");
     this.panel?.remove();
     this.panel = null;
     this.output = null;

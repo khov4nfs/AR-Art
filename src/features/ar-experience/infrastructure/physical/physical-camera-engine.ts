@@ -32,6 +32,7 @@ export class PhysicalCameraEngine implements ArEngine {
       // and WebGL allocation. The previous permission stream has been released.
       await tracker.prepareReferences();
       if (this.stopped) return;
+      tracker.startupPhase("camera_request");
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: { facingMode: { ideal: "environment" }, width: { ideal: 640, max: 960 },
@@ -48,6 +49,7 @@ export class PhysicalCameraEngine implements ArEngine {
       container.append(video);
       await video.play();
       if (this.stopped) return;
+      tracker.startupPhase("renderer_init");
       const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: false, powerPreference: "low-power" });
       this.renderer = renderer;
       renderer.setPixelRatio(1);
@@ -82,8 +84,11 @@ export class PhysicalCameraEngine implements ArEngine {
         tracker.update((performance.now() - started) / 1000);
         renderer.render(scene, camera);
       });
+      tracker.startupPhase("camera_ready");
+      tracker.finishStartup("ready");
       callbacks.onScanning();
     } catch (error) {
+      tracker.finishStartup("failed");
       await this.stop();
       throw error;
     }

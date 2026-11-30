@@ -162,6 +162,7 @@ export class PhysicalObjectFallback {
 
   private fail(error: unknown) {
     if (this.disposed || this.failed) return;
+    this.debug.finishStartup("failed");
     this.debug.set("state", "failed");
     this.debug.set("error", error instanceof Error ? error.message : String(error));
     this.failed = true;
@@ -202,8 +203,12 @@ export class PhysicalObjectFallback {
     });
   }
 
+  startupPhase(phase: string) { this.debug.startup(phase); }
+  finishStartup(state: "ready" | "failed") { this.debug.finishStartup(state); }
+
   prepareReferences() {
     this.preparing ??= (async () => {
+      this.debug.startup("reference_start");
       this.debug.set("state", "worker startup");
       const prepared: Array<{ index: number; frame: Frame }> = [];
       for (const target of this.targets.slice(0, 6)) {
@@ -213,6 +218,7 @@ export class PhysicalObjectFallback {
           const signal = this.segmentationAbort.signal;
           const maskUrl = new URL(target.targetImageUrl, window.location.origin);
           maskUrl.pathname = maskUrl.pathname.replace(/[^/]+$/, "foreground.png");
+          this.debug.startup("reference_fetch");
           const [response, original] = await Promise.all([fetch(maskUrl, { signal }), fetch(target.targetImageUrl, { signal })]);
           if (!original.ok) throw new Error("Reference image unavailable");
           const originalBlob = await original.blob();
@@ -221,11 +227,13 @@ export class PhysicalObjectFallback {
             blob = await response.blob();
           } else if (response.status === 404) {
             this.debug.set("state", "segmenting legacy reference " + target.index);
-            blob = await cachedLegacyForeground(originalBlob, signal);
+            this.debug.startup("legacy_mask_cache");
+            blob = await cachedLegacyForeground(originalBlob, signal, stage => this.debug.startup(stage));
           } else {
             throw new Error("Foreground request failed: HTTP " + response.status);
           }
           if (this.disposed || this.failed) return;
+          this.debug.startup("reference_decode");
           const url = URL.createObjectURL(blob);
           const originalUrl = URL.createObjectURL(originalBlob);
           let frame: Frame;
@@ -253,6 +261,9 @@ export class PhysicalObjectFallback {
               throw new Error("Foreground and original reference dimensions do not align");
             }
             frame.originalRgba = originalFrame.rgba;
+            image.removeAttribute("src");
+            originalImage.removeAttribute("src");
+            maskCanvas.width = maskCanvas.height = 1;
           } finally { URL.revokeObjectURL(url); URL.revokeObjectURL(originalUrl); }
           if (this.disposed || this.failed) return;
           this.debug.set("state", "preparing isolated reference " + target.index);
@@ -267,11 +278,17 @@ export class PhysicalObjectFallback {
       if (!prepared.length) throw new Error("No isolated object references available.");
       // All one-shot SAM workers have terminated before allocating DINO.
       // Give the browser an event-loop turn before allocating the next WASM runtime.
-      await new Promise<void>(resolve => window.setTimeout(resolve, 100));
+      this.debug.startup("legacy_runtime_release");
+      await new Promise<void>(resolve => window.setTimeout(resolve, 350));
       if (this.disposed || this.failed) return;
+      this.debug.startup("dino_worker");
       this.worker = new Worker("/ar/physical-worker.mjs", { type: "module" });
       this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
-        if (data.kind === "progress") { this.debug.set("worker", data.stage ?? "-"); return; }
+        if (data.kind === "progress") {
+          this.debug.set("worker", data.stage ?? "-");
+          if (this.pending && !this.enabled && data.stage) this.debug.startup("dino_" + data.stage);
+          return;
+        }
         const pending = this.pending;
         if (!pending || pending.id !== data.id) return;
         window.clearTimeout(pending.timeout);
@@ -288,6 +305,7 @@ export class PhysicalObjectFallback {
         if ((reply.diagnostics as { accepted?: boolean } | undefined)?.accepted) accepted++;
       }
       if (!accepted) throw new Error("No usable foreground feature references.");
+      this.debug.startup("references_ready");
     })();
     return this.preparing;
   }
