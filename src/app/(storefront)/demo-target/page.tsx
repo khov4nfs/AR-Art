@@ -14,9 +14,9 @@ export default function DemoTargetPage() {
             Scan this image <span className="italic text-[#94734C] dark:text-[#C5A880]">with the AR camera.</span>
           </h1>
           <div className="mt-8 overflow-hidden border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-[#171719] md:p-5">
-            {/* This exact image is used by the default .mind target. */}
+            {/* This exact product image is used by the unified object matcher. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={arConfig.targetImageUrl} alt="MindAR demo image target" className="mx-auto h-auto w-full" />
+            <img src={arConfig.targetImageUrl} alt="EVERIE demo product image" className="mx-auto h-auto w-full" />
           </div>
           <div className="mt-5 flex flex-wrap items-center gap-5">
             <Link href="/ar/demo" className="inline-flex min-h-11 items-center bg-neutral-900 px-5 text-xs font-semibold uppercase tracking-wide text-white transition hover:bg-[#94734C] dark:bg-[#C5A880] dark:text-black">

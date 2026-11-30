@@ -57,7 +57,7 @@ mkdir -p data public/uploads/ar
 unset npm_config_allow_scripts NPM_CONFIG_ALLOW_SCRIPTS
 log "Installing locked dependencies (including build dependencies)"
 npm ci --include=dev --ignore-scripts --no-audit --no-fund
-log "Running explicit postinstall (MindAR, FFmpeg, model assets)"
+log "Running explicit postinstall (FFmpeg, model assets)"
 npm run postinstall
 
 # The existing postinstall treats FFmpeg download failures as nonfatal.

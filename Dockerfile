@@ -16,8 +16,6 @@ WORKDIR /app
 
 # Copy package-related files first to leverage Docker's caching mechanism
 COPY package.json yarn.lock* package-lock.json* pnpm-lock.yaml* .npmrc* ./
-# The build script explicitly adapts the pinned MindAR bundle.
-COPY scripts/patch-mindar-three.mjs ./scripts/patch-mindar-three.mjs
 
 # Install project dependencies with frozen lockfile for reproducible builds
 RUN --mount=type=cache,target=/root/.npm \

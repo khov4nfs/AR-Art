@@ -132,7 +132,7 @@ export class PhysicalObjectFallback {
   }
 
   pause() {
-    this.debug.set("state", "MindAR priority / paused");
+    this.debug.set("state", "Tracking paused");
     this.enabled = false;
     this.epoch++;
     this.reset(false);
@@ -161,7 +161,7 @@ export class PhysicalObjectFallback {
     this.epoch++;
     this.reset(true);
     this.closeWorker();
-    // The existing MindAR path is intentionally not stopped or marked as error.
+    // Report fatal errors when this tracker is required by the active scanner.
     console.warn("Physical artwork recognition unavailable", error);
     if (this.required) this.callbacks.onError(error instanceof Error ? error : new Error(String(error)));
   }
@@ -419,7 +419,7 @@ export class PhysicalObjectFallback {
     })));
     if (!solved) { this.debug.set("pose", "rejected"); active.group.visible = false; return; }
 
-    // MindAR uses an arbitrary scene scale; choose a stable reference unit
+    // Use a stable reference unit for the relative camera pose
     // from the actual projection clipping range (not a fixed camera distance).
     const projection = this.camera.projectionMatrix.elements;
     const near = Math.abs(projection[14] / (projection[10] - 1));

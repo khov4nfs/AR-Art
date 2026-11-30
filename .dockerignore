@@ -37,7 +37,6 @@ CLAUDE.md
 # Docs / research (large, not needed at runtime)
 docs
 scripts/*
-!scripts/patch-mindar-three.mjs
 !scripts/postinstall.mjs
 !scripts/prepare-ar-assets.mjs
 

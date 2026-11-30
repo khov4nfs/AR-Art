@@ -60,7 +60,7 @@ env -u npm_config_allow_scripts -u NPM_CONFIG_ALLOW_SCRIPTS \
 ```
 Script tự loại bỏ hai biến allow-scripts được kế thừa trong tiến trình con
 trước khi cài dependencies. Không sửa .npmrc của người dùng; npm ci vẫn
-chạy với --ignore-scripts để tránh native canvas và giữ chính sách an toàn.
+chạy với --ignore-scripts để giữ chính sách cài đặt an toàn. MindAR và native canvas không còn là dependencies.
 
 ### 1. Cài đặt dependencies
 ```bash
@@ -94,7 +94,7 @@ operations. AR has no login route of its own; use the existing /login.
 | EVERIE CMS, users and orders | data/cms-store.json | /opt/everievn/data |
 | AR artworks, views and collections | data/ar-artworks.json | /opt/everievn/data |
 | EVERIE public media | public/uploads/ | /opt/everievn/public/uploads |
-| AR images, .mind, MP4/WebM and GLB files | public/uploads/ar/<artwork-uuid>/ | /opt/everievn/public/uploads |
+| AR images, foreground PNG, MP4/WebM, GLB and legacy .mind files | public/uploads/ar/<artwork-uuid>/ | /opt/everievn/public/uploads |
 
 **Do not place credentials, passwords, user collections or database JSON in
 public/**. Files under public/ are web-accessible; only intentionally public
