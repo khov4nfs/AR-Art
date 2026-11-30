@@ -9,7 +9,7 @@ import type {
 } from "@/features/artwork/domain/artwork";
 
 export interface SpatialUploadInput {
-  extension: "jpg" | "jpeg" | "png" | "webp" | "mp4" | "webm" | "glb";
+  extension: "jpg" | "jpeg" | "png" | "webp" | "heic" | "heif" | "mp4" | "webm" | "mov" | "glb";
   mimeType: string;
   assetType: ArtworkArAssetType;
   alphaPacking?: "side-by-side";
@@ -33,11 +33,11 @@ export interface CreateUploadSessionInput {
   title: string;
   artistName: string;
   description: string;
-  targetImageExtension: "jpg" | "jpeg" | "png" | "webp";
+  targetImageExtension: "jpg" | "jpeg" | "png" | "webp" | "heic" | "heif";
   targetAspectRatio: number;
   targetImageHash?: string | null;
   arMode: ArtworkArMode;
-  overlayExtension?: "mp4" | "webm";
+  overlayExtension?: "mp4" | "webm" | "mov";
   overlayAspectRatio?: number;
   spatialLayers: SpatialUploadInput[];
 }

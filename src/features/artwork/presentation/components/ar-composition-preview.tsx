@@ -20,7 +20,7 @@ interface ArCompositionPreviewProps {
 }
 
 function isVideo(file: File) {
-  return file.type.startsWith("video/");
+  return file.type.startsWith("video/") || /\.mov$/i.test(file.name);
 }
 
 function isModel(file: File) {
@@ -28,8 +28,12 @@ function isModel(file: File) {
 }
 
 async function layerAspectRatio(file: File) {
-  if (isVideo(file)) return readVideoAspectRatio(file);
-  if (!isModel(file)) return readImageAspectRatio(file);
+  try {
+    if (isVideo(file)) return await readVideoAspectRatio(file);
+    if (!isModel(file)) return await readImageAspectRatio(file);
+  } catch {
+    return undefined;
+  }
   return undefined;
 }
 

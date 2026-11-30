@@ -56,8 +56,9 @@ export default function ImageUploadWithPreview({
     setError(null);
     setIsUploading(true);
 
-    const blobUrl = URL.createObjectURL(file);
-    setLocalPreview(blobUrl);
+    const isHeic = file.type === "image/heic" || file.type === "image/heif" || /\.(heic|heif)$/i.test(file.name);
+    const blobUrl = isHeic ? null : URL.createObjectURL(file);
+    if (blobUrl) setLocalPreview(blobUrl);
 
     try {
       const formData = new FormData();
@@ -75,12 +76,12 @@ export default function ImageUploadWithPreview({
 
       onChange(data.data.fileUrl);
       setLocalPreview(null);
-      URL.revokeObjectURL(blobUrl);
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Lỗi khi tải ảnh lên";
       setError(msg);
       setLocalPreview(null);
-      URL.revokeObjectURL(blobUrl);
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";

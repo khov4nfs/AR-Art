@@ -156,9 +156,12 @@ export function ArtworkCreateForm({
   const firstVideo = spatialLayers[0]?.file;
   const canExtractTarget = Boolean(
     trackingReference &&
-    ["image/png", "image/jpeg", "image/webp"].includes(trackingReference.type) &&
+    (
+      ["image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"].includes(trackingReference.type) ||
+      /\.(heic|heif|png|jpe?g|webp)$/i.test(trackingReference.name)
+    ) &&
     trackingReference.size > 0 &&
-    trackingReference.size <= ARTWORK_UPLOAD_MAX_FILE_SIZE
+    trackingReference.size <= 25 * 1024 * 1024
   );
   const targetPreparing = canExtractTarget && !targetImage && !targetError;
   const detailsReady = Boolean(title?.trim() && artistName?.trim());
@@ -576,7 +579,7 @@ export function ArtworkCreateForm({
                     <span className="block font-serif text-2xl">{t("ar.create.uploadImage")}</span>
                     {!adminLayout && (<span className="mt-1 block text-xs leading-5 text-white/40">{t("ar.create.imageHint")}</span>)}
                   </span>
-                  <input type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" aria-label={t("ar.create.imageAria")} className="sr-only"
+                  <input type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.png,.jpg,.jpeg,.webp,.heic,.heif" aria-label={t("ar.create.imageAria")} className="sr-only"
                     onChange={(event) => { selectTrackingImage(event.currentTarget.files); event.currentTarget.value = ""; }} />
                 </label>
                 ) : null}

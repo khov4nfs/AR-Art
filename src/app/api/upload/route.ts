@@ -5,18 +5,11 @@ import path from "path";
 import { getDatabase, saveDatabase, MediaAsset } from "@/lib/store";
 import { getAdminUser, isAuthError, requireAdmin } from "@/lib/adminSession";
 import { clientIp, rateLimit } from "@/lib/server/security";
-
-/** Real image type from magic bytes; never trust the browser-sent MIME. */
-function sniffImage(buf: Buffer): string | null {
-  if (buf.length < 12) return null;
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "jpg";
-  if (buf.toString("hex", 0, 8) === "89504e470d0a1a0a") return "png";
-  if (buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") return "webp";
-  if (buf.toString("ascii", 0, 4) === "GIF8") return "gif";
-  return null;
-}
+import { convertHeicBufferToJpeg, sniffMedia } from "@/lib/server/media-converter";
 
 const GLB_MAX_BYTES = 25 * 1024 * 1024;
+const VIDEO_MAX_BYTES = 100 * 1024 * 1024;
+const IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 
 /** Admin-only 3D model upload. Validates the binary glTF header, not just the extension. */
 async function handleGlb(req: NextRequest, file: File) {
@@ -41,6 +34,48 @@ async function handleGlb(req: NextRequest, file: File) {
   });
 }
 
+/** Admin-only video upload for MOV, MP4, WebM. */
+async function handleVideo(req: NextRequest, file: File) {
+  const gate = await requireAdmin(req);
+  if (isAuthError(gate)) return gate;
+  if (file.size > VIDEO_MAX_BYTES) {
+    return NextResponse.json({ success: false, error: "Video tối đa 100MB" }, { status: 400 });
+  }
+
+  const buffer = Buffer.from(await file.arrayBuffer());
+  const sniffed = sniffMedia(buffer);
+  const ext = (sniffed === "mov" || sniffed === "mp4" || sniffed === "webm")
+    ? sniffed
+    : (file.name.toLowerCase().endsWith(".mov") ? "mov" : (file.name.toLowerCase().endsWith(".webm") ? "webm" : "mp4"));
+
+  const dir = path.join(process.cwd(), "public", "uploads", "videos");
+  await mkdir(dir, { recursive: true });
+  const base = file.name.toLowerCase().replace(/\.[a-z0-9]+$/, "").replace(/[^a-z0-9]+/g, "-").slice(0, 60);
+  const name = `${Date.now()}-${base || "video"}.${ext}`;
+  await writeFile(path.join(dir, name), buffer);
+
+  const fileUrl = `/uploads/videos/${name}`;
+  const now = new Date();
+  const uploadedAt = formatNowStamp(now).slice(0, 10);
+
+  const db = await getDatabase();
+  const newMedia: MediaAsset = {
+    id: `med-${Date.now()}`,
+    fileName: file.name,
+    fileUrl,
+    fileSize: file.size,
+    uploadedAt,
+  };
+
+  db.media.unshift(newMedia);
+  await saveDatabase(db);
+
+  return NextResponse.json({
+    success: true,
+    data: newMedia,
+  });
+}
+
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
@@ -56,16 +91,31 @@ export async function POST(req: NextRequest) {
       return handleGlb(req, file);
     }
 
-    const allowed = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-    if (!allowed.has(file.type)) {
+    const isVideo = file.type.startsWith("video/") || /\.(mov|mp4|webm)$/i.test(file.name);
+    if (isVideo) {
+      return handleVideo(req, file);
+    }
+
+    const isHeic = file.type === "image/heic" || file.type === "image/heif" || /\.(heic|heif)$/i.test(file.name);
+    const allowedImageMimes = new Set([
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "image/gif",
+      "image/heic",
+      "image/heif",
+    ]);
+
+    if (!allowedImageMimes.has(file.type) && !isHeic) {
       return NextResponse.json(
-        { success: false, error: "Chỉ nhận ảnh JPG, PNG, WEBP hoặc GIF" },
+        { success: false, error: "Chỉ nhận ảnh JPG, PNG, WEBP, HEIC hoặc GIF" },
         { status: 400 },
       );
     }
-    if (file.size > 5 * 1024 * 1024) {
+
+    if (file.size > IMAGE_MAX_BYTES) {
       return NextResponse.json(
-        { success: false, error: "Ảnh tối đa 5MB" },
+        { success: false, error: "Ảnh tối đa 25MB" },
         { status: 400 },
       );
     }
@@ -79,9 +129,32 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
-    const ext = sniffImage(buffer);
+    let buffer: Buffer = Buffer.from(await file.arrayBuffer());
+    let ext: string | null = null;
+
+    if (isHeic) {
+      // Convert HEIC/HEIF to browser-renderable JPEG
+      try {
+        buffer = await convertHeicBufferToJpeg(buffer);
+        ext = "jpg";
+      } catch (e) {
+        console.error("HEIC conversion error on upload:", e);
+        return NextResponse.json({ success: false, error: "Không thể xử lý ảnh HEIC này" }, { status: 422 });
+      }
+    } else {
+      const sniffed = sniffMedia(buffer);
+      if (sniffed === "heic") {
+        try {
+          buffer = await convertHeicBufferToJpeg(buffer);
+          ext = "jpg";
+        } catch {
+          return NextResponse.json({ success: false, error: "Không thể xử lý ảnh HEIC này" }, { status: 422 });
+        }
+      } else if (sniffed === "jpg" || sniffed === "png" || sniffed === "webp" || sniffed === "gif") {
+        ext = sniffed;
+      }
+    }
+
     if (!ext) {
       return NextResponse.json({ success: false, error: "Tệp không phải ảnh hợp lệ" }, { status: 400 });
     }
@@ -99,7 +172,7 @@ export async function POST(req: NextRequest) {
     if (!admin) {
       return NextResponse.json({
         success: true,
-        data: { id: `att-${Date.now()}`, fileName: file.name, fileUrl, fileSize: file.size },
+        data: { id: `att-${Date.now()}`, fileName: file.name, fileUrl, fileSize: buffer.length },
       });
     }
     const now = new Date();
@@ -111,7 +184,7 @@ export async function POST(req: NextRequest) {
       id: `med-${Date.now()}`,
       fileName: file.name,
       fileUrl,
-      fileSize: file.size,
+      fileSize: buffer.length,
       uploadedAt,
     };
 

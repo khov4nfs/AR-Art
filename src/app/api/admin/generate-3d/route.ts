@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { writeFile, mkdir } from "fs/promises";
 import path from "path";
 import { isAuthError, requireAdmin } from "@/lib/adminSession";
+import { convertHeicBufferToJpeg, sniffMedia } from "@/lib/server/media-converter";
 
 /**
  * Optional "Generate 3D from photo" for admins.
@@ -34,10 +35,24 @@ export async function POST(req: NextRequest) {
   if (!(file instanceof File)) {
     return NextResponse.json({ success: false, error: "Vui lòng chọn ảnh" }, { status: 400 });
   }
-  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > IMAGE_MAX_BYTES) {
-    return NextResponse.json({ success: false, error: "Ảnh JPG/PNG/WEBP tối đa 8MB" }, { status: 400 });
+  const isHeic = file.type === "image/heic" || file.type === "image/heif" || /\.(heic|heif)$/i.test(file.name);
+  if (!["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"].includes(file.type) && !isHeic) {
+    return NextResponse.json({ success: false, error: "Ảnh JPG/PNG/WEBP/HEIC tối đa 8MB" }, { status: 400 });
   }
-  const image = Buffer.from(await file.arrayBuffer()).toString("base64");
+  if (file.size > IMAGE_MAX_BYTES) {
+    return NextResponse.json({ success: false, error: "Ảnh JPG/PNG/WEBP/HEIC tối đa 8MB" }, { status: 400 });
+  }
+
+  let rawBuffer: Buffer = Buffer.from(await file.arrayBuffer());
+  if (isHeic || sniffMedia(rawBuffer) === "heic") {
+    try {
+      rawBuffer = await convertHeicBufferToJpeg(rawBuffer);
+    } catch {
+      return NextResponse.json({ success: false, error: "Không thể xử lý ảnh HEIC này" }, { status: 422 });
+    }
+  }
+
+  const image = rawBuffer.toString("base64");
   let glb: Buffer;
   try {
     const res = await fetch(`${API_URL}/generate`, {

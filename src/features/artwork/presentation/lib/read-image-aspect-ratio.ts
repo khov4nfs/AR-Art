@@ -1,5 +1,8 @@
+import { isHeicFile, convertHeicToJpeg } from "./heic-converter";
+
 export async function readImageAspectRatio(file: File) {
-  const imageUrl = URL.createObjectURL(file);
+  const sourceFile = isHeicFile(file) ? await convertHeicToJpeg(file) : file;
+  const imageUrl = URL.createObjectURL(sourceFile);
 
   try {
     return await new Promise<number>((resolve, reject) => {

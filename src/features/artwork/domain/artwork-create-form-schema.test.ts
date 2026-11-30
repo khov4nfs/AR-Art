@@ -25,6 +25,14 @@ test("one image tracking target and one video form one published AR artwork", ()
   assert.equal(values.spatialLayers[0].file.type, "video/mp4");
   assert.equal(values.targetImage.type, "image/png");
 });
+test("accepts JPG, PNG, WebP, or HEIC tracking image", () => {
+  for (const [name, type] of [["Calla Lily.png","image/png"], ["printed.jpg","image/jpeg"], ["art.webp","image/webp"], ["photo.heic","image/heic"], ["photo.heif","image/heif"]]) {
+    assert.equal(artworkCreateFormSchema.safeParse({
+      ...pairedValues(), targetImage: makeFile(name, type, 184304),
+    }).success, true, name);
+  }
+});
+
 test("accepts either converted MP4 or WebM animation", () => {
   for (const [name, type] of [["animation.mp4", "video/mp4"], ["animation.webm", "video/webm"]]) {
     assert.equal(artworkCreateFormSchema.safeParse({

@@ -1,11 +1,15 @@
+import { isHeicFile, convertHeicToJpeg } from "./heic-converter";
+
 /** Turn a transparent AR image into a white-backed image-tracking reference.
  * The original File is never modified, so the AR overlay retains its alpha.
  */
 export async function extractImageTarget(file: File): Promise<File> {
-  if (file.size <= 0 || file.size > 6 * 1024 * 1024) {
-    throw new Error("Tracking image must be between 1 byte and 6 MB.");
+  if (file.size <= 0 || file.size > 25 * 1024 * 1024) {
+    throw new Error("Tracking image must be between 1 byte and 25 MB.");
   }
-  const url = URL.createObjectURL(file);
+
+  const sourceFile = isHeicFile(file) ? await convertHeicToJpeg(file) : file;
+  const url = URL.createObjectURL(sourceFile);
   try {
     const image = new Image();
     image.decoding = "async";

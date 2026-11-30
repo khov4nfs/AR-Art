@@ -3,7 +3,13 @@ import { z } from "zod";
 export const ARTWORK_UPLOAD_MAX_FILE_SIZE = 6 * 1024 * 1024;
 
 const MAX_ANIMATION_VIDEOS = 1;
-const imageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+const imageTypes = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+]);
 const videoTypes = new Set(["video/mp4", "video/webm"]);
 function isFile(value: unknown): value is File {
   return typeof File !== "undefined" && value instanceof File;
