@@ -22,7 +22,10 @@ export class PhysicalCameraEngine implements ArEngine {
     const scene = new THREE.Scene();
     // Approximate camera FOV. Physical pose is relative, not calibrated metric 3D.
     const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 100);
-    const tracker = new PhysicalObjectFallback(video, canvas, scene, camera, targets, callbacks);
+    const tracker = new PhysicalObjectFallback(video, canvas, scene, camera, targets, {
+      ...callbacks,
+      onError: error => { callbacks.onError(error); void this.stop(); },
+    }, true);
     this.tracker = tracker;
     try {
       // Finish reference segmentation and neural model startup before camera

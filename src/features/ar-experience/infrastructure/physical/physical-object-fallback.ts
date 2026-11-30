@@ -118,7 +118,7 @@ export class PhysicalObjectFallback {
 
   constructor(private readonly video: HTMLVideoElement, private readonly renderCanvas: HTMLCanvasElement,
     private readonly scene: THREE.Scene, private readonly camera: THREE.Camera, private readonly targets: readonly Target[],
-    private readonly callbacks: ArExperienceCallbacks) {
+    private readonly callbacks: ArExperienceCallbacks, private readonly required = false) {
     this.debug.set("targets", targets.filter(target => target.targetImageUrl).length);
     this.canvas.width = SIDE;
     this.canvas.height = SIDE;
@@ -162,7 +162,8 @@ export class PhysicalObjectFallback {
     this.reset(true);
     this.closeWorker();
     // The existing MindAR path is intentionally not stopped or marked as error.
-    console.warn("Optional physical artwork recognition unavailable", error);
+    console.warn("Physical artwork recognition unavailable", error);
+    if (this.required) this.callbacks.onError(error instanceof Error ? error : new Error(String(error)));
   }
 
   private closeWorker() {
