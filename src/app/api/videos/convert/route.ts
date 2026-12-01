@@ -1,3 +1,4 @@
+import { packedAlphaFilter, blackMatteFrame, validVideoBackground, videoAlphaFilter, videoHasAlpha, type VideoBackground } from "@/features/artwork/domain/video-background";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -57,7 +58,7 @@ async function ensureVideoConverterReady() {
   }
 }
 
-type Session = { owner: string; bytes: number; created: number };
+type Session = { owner: string; bytes: number; created: number; background?: VideoBackground };
 
 class ConversionError extends Error {
   constructor(message: string, readonly status: number) {
@@ -146,20 +147,21 @@ async function readChunk(request: Request, expectedLength: number) {
   return Buffer.concat(parts, total);
 }
 
-async function convert(directory: string, byteCount: number) {
+async function convert(directory: string, byteCount: number, background: VideoBackground = "auto") {
   const source = path.join(directory, "source.video");
   const output = path.join(directory, "converted.alpha.mp4");
   if ((await stat(source)).size !== byteCount) fail("Original video upload is incomplete.", 409);
 
+  const started = Date.now();
   let probe: {
-    streams?: Array<{ width?: number; height?: number; duration?: string; codec_name?: string; tags?: { alpha_mode?: string } }>;
+    streams?: Array<{ width?: number; height?: number; duration?: string; codec_name?: string; pix_fmt?: string; tags?: { alpha_mode?: string } }>;
     format?: { duration?: string };
   };
   try {
     const result = await run(
       ffprobe,
       ["-v", "error", "-select_streams", "v:0", "-show_entries",
-        "stream=width,height,duration,codec_name:stream_tags=alpha_mode:format=duration", "-of", "json", source],
+        "stream=width,height,duration,codec_name,pix_fmt:stream_tags=alpha_mode:format=duration", "-of", "json", source],
       { timeout: 12000, maxBuffer: 256 * 1024 },
     );
     probe = JSON.parse(result.stdout) as typeof probe;
@@ -183,22 +185,35 @@ async function convert(directory: string, byteCount: number) {
     fail("Automatic AR conversion supports videos up to 60 seconds.", 422);
   }
 
-  const started = Date.now();
+  const hasAlpha = videoHasAlpha(video?.pix_fmt, video?.tags?.alpha_mode);
+  let detected = false;
+  if (!hasAlpha && background === "auto") {
+    try {
+      detected = true;
+      for (const fraction of [.15,.5,.85]) {
+        const sample = await run(ffmpeg, ["-v","error","-nostdin","-threads","1","-ss",String(duration*fraction),
+          "-i",source,"-an","-frames:v","1","-filter_threads","1","-vf","scale=32:32,format=rgb24","-f","rawvideo","pipe:1"],
+          {encoding:"buffer",timeout:4000,maxBuffer:32*1024});
+        if(!blackMatteFrame(sample.stdout)){detected=false;break;}
+      }
+    } catch { detected=false; }
+  }
+  const matte = videoAlphaFilter(hasAlpha,background,detected);
   for (const crf of [24, 29, 34]) {
     const remaining = 82_000 - (Date.now() - started);
     if (remaining < 5_000) fail("Video conversion timed out. Try a shorter video.", 422);
     try {
       // Embed RGB and alpha in one conventional H.264 stream for Safari/WebGL.
       // The shader uses the left half as color and right half as an alpha mask.
-      const decoder = video?.codec_name === "vp9" && video.tags?.alpha_mode === "1"
-        ? ["-c:v", "libvpx-vp9"]
+      const decoder = video?.tags?.alpha_mode === "1" && ["vp8","vp9"].includes(video.codec_name ?? "")
+        ? ["-c:v", video.codec_name === "vp9" ? "libvpx-vp9" : "libvpx"]
         : [];
       await run(ffmpeg, [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-filter_complex_threads", "1", "-threads", "2",
         ...decoder, "-i", source, "-an",
         "-filter_complex",
-        "[0:v]scale=w='min(iw,960)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba,split=2[clr][trans];[clr]format=yuv420p[c];[trans]alphaextract,format=yuv420p[a];[c][a]hstack=inputs=2,format=yuv420p[v]",
+        packedAlphaFilter(matte),
         "-map", "[v]",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", String(crf),
         "-threads", "2", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
@@ -232,7 +247,9 @@ export async function POST(request: Request) {
     const id = url.searchParams.get("id") ?? "";
 
     if (stage === "init") {
-      const input = (await request.json()) as { size?: unknown };
+      const input = (await request.json()) as { size?: unknown; background?: unknown };
+      if (input.background !== undefined && !validVideoBackground(input.background)) fail("Invalid video background mode.");
+      const background = validVideoBackground(input.background) ? input.background : "auto";
       const bytes = Number(input.size);
       if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > AR_VIDEO_MAX_SOURCE_SIZE) {
         fail("Original video must be between 1 byte and 240 MB.", 413);
@@ -249,7 +266,7 @@ export async function POST(request: Request) {
       const directory = conversionDirectory(sessionId);
       await mkdir(directory, { mode: 0o700 });
       await writeFile(path.join(directory, "session.json"), JSON.stringify({
-        owner: user.id, bytes, created: Date.now(),
+        owner: user.id, bytes, created: Date.now(), background,
       } satisfies Session), { flag: "wx", mode: 0o600 });
       await writeFile(path.join(directory, "source.video"), "", { flag: "wx", mode: 0o600 });
       return NextResponse.json({
@@ -301,7 +318,7 @@ export async function POST(request: Request) {
           fail("Another video is being converted. Please try again shortly.", 429);
         }
         try {
-          const result = await convert(directory, info.bytes);
+          const result = await convert(directory, info.bytes, validVideoBackground(info.background) ? info.background : "auto");
           const body = result.buffer.slice(result.byteOffset, result.byteOffset + result.byteLength) as ArrayBuffer;
           await rm(directory, { recursive: true, force: true });
           return new Response(body, {

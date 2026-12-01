@@ -25,3 +25,11 @@ test("rejects masquerading SVG/HTML as a PNG upload", () => {
   assert.equal(matchesArMediaHeader(png, Buffer.from("<script>alert(1)</script>")), false);
   assert.equal(matchesArMediaHeader(png, Buffer.from("89504e470d0a1a0a0000", "hex")), true);
 });
+
+test("allows versioned media without allowing arbitrary new paths",()=>{
+  const rev=id+"/revisions/"+"a".repeat(32)+"/";
+  for(const name of ["target.png","foreground.png","overlay.mp4"])assert.ok(validArMediaPath(rev+name));
+  assert.equal(validArMediaPath(rev+"evil.svg"),false);
+  assert.equal(validArMediaPath(rev+"../target.png"),false);
+  assert.equal(validArMediaPath(id+"/revisions/short/target.png"),false);
+});
