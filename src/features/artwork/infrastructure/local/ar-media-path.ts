@@ -6,7 +6,8 @@ export function validArMediaPath(value: string): boolean {
       value.includes("%") || value.includes("..") || value.includes("\0")) return false;
   const separator = value.indexOf("/");
   return separator > 0 && AR_MEDIA_ID_PATTERN.test(value.slice(0, separator)) &&
-    FILE_PATTERN.test(value.slice(separator + 1));
+    (FILE_PATTERN.test(value.slice(separator + 1)) ||
+      /^revisions\/[a-f0-9]{32}\/(target\.png|foreground\.png|overlay\.mp4)$/.test(value.slice(separator+1)));
 }
 
 export function arPublicMediaUrl(value: string): string {

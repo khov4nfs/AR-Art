@@ -21,6 +21,12 @@ import { Input } from "@/components/atoms/input";
 import { Label } from "@/components/atoms/label";
 import { Textarea } from "@/components/atoms/textarea";
 import { Modal } from "@/components/molecules/modal";
+import { artworkMediaVersion } from "@/features/artwork/domain/media-revision";
+import type { VideoBackground } from "@/features/artwork/domain/video-background";
+import { isPackedAlphaVideoName, videoNeedsConversion, validateOriginalVideo } from "@/features/artwork/domain/original-video";
+import { convertVideoForAr } from "@/features/artwork/presentation/lib/convert-video-for-ar";
+import { extractImageTarget } from "@/features/artwork/presentation/lib/extract-image-target";
+import { segmentForeground } from "@/features/artwork/presentation/lib/segment-foreground";
 import type { PublishedArtwork } from "@/features/artwork/domain/artwork";
 import {
   studioProductSchema,
@@ -58,7 +64,10 @@ export function ProductManagerModal({
   onSaved: (product: PublishedArtwork) => void;
   onDeleted: (productId: string) => void;
 }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const [selection, setSelection] = useState<{id:string;image?:File;video?:File;mode:VideoBackground}|null>(null);
+  const media = selection?.id === product?.id ? selection : null;
+  const [progress, setProgress] = useState<string|null>(null);
   const [deleteState, dispatchDelete] = useReducer(deleteReducer, {
     confirming: false,
     deleting: false,
@@ -122,11 +131,31 @@ export function ProductManagerModal({
     if (!product) return;
     try {
       const headers = await authHeaders();
-      const response = await fetch(`/api/studio/products/${product.id}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json", ...headers },
-        body: JSON.stringify(values),
-      });
+      let response: Response;
+      if (media?.image || media?.video) {
+        setProgress(t("ar.media.processing"));
+        const body=new FormData();
+        body.set("details",JSON.stringify(values));
+        body.set("expected",artworkMediaVersion(product));
+        if(media.image){
+          const target=await extractImageTarget(media.image);
+          const original=/\.(png|webp)$/i.test(media.image.name)||["image/png","image/webp"].includes(media.image.type)?media.image:target;
+          const mask=await segmentForeground(original);
+          body.set("target",target);
+          body.set("foreground",mask);
+        }
+        if(media.video){
+          const error=validateOriginalVideo(media.video);
+          if(error)throw new Error(error);
+          const prepared=videoNeedsConversion(media.video)?await convertVideoForAr(media.video,headers as Record<string,string>,message=>setProgress(language==="vi"?t("ar.media.processing"):message),media.mode):media.video;
+          body.set("video",prepared);
+        }
+        response=await fetch(`/api/studio/products/${product.id}/media`,{method:"PATCH",headers,body});
+      } else {
+        response=await fetch(`/api/studio/products/${product.id}`,{
+          method:"PATCH",headers:{"content-type":"application/json",...headers},body:JSON.stringify(values)
+        });
+      }
       const payload = (await response.json()) as {
         product?: PublishedArtwork;
         error?: string;
@@ -134,12 +163,13 @@ export function ProductManagerModal({
       if (!response.ok || !payload.product) {
         throw new Error(payload.error ?? "Unable to update product.");
       }
+      setSelection(null);
       onSaved(payload.product);
     } catch (cause) {
       setError("root", {
         message: cause instanceof Error ? cause.message : "Unable to update product.",
       });
-    }
+    } finally { setProgress(null); }
   });
 
   async function removeProduct() {
@@ -180,12 +210,18 @@ export function ProductManagerModal({
   }
 
   if (!product) return null;
+  const currentVideo = product.arConfig.layers?.find(l=>l.type==="video"&&l.assetPath)?.assetPath;
+  const videoUrl = currentVideo ? product.arAssetUrls[currentVideo] : product.overlayUrl;
+  const selectMedia = (key:"image"|"video", file:File|undefined) => {
+    setSelection(prev=>({...((prev?.id===product.id?prev:null)??{id:product.id,mode:"auto" as const}),[key]:file}));
+  };
+  const close = () => { if(!isSubmitting){setSelection(null);onClose();} };
 
   return (
     <Modal
       open
       variant="admin"
-      onClose={onClose}
+      onClose={close}
       title={product.title}
       maxWidthClassName="max-w-5xl"
       footer={
@@ -224,7 +260,8 @@ export function ProductManagerModal({
             <Button
               type="button"
               variant="ghost"
-              onClick={onClose}
+              disabled={isSubmitting}
+              onClick={close}
               className="rounded-lg border border-stone-700 bg-stone-800 px-3 text-stone-300 hover:bg-stone-700 hover:text-white"
             >
               {t("ar.common.close")}
@@ -288,6 +325,31 @@ export function ProductManagerModal({
               <p className="text-xs text-rose-300">{errors.description.message}</p>
             ) : null}
           </div>
+
+          <fieldset disabled={isSubmitting || deleteState.deleting} className="space-y-4 rounded-lg border border-stone-500/50 p-3">
+            <p className="text-sm">{t("ar.media.noChange")}</p>
+            <div className="grid gap-2">
+              <Label htmlFor="manage-image">{t("ar.media.replaceImage")}</Label>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={product.targetImageUrl} alt={product.title} className="max-h-40 w-full rounded-md object-contain bg-stone-500/10" />
+              <Input id="manage-image" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" onChange={e=>{selectMedia("image",e.currentTarget.files?.[0]);e.currentTarget.value="";}} />
+              {media?.image && <div className="flex items-center justify-between gap-2 text-xs"><span className="break-all">{media.image.name}</span><button type="button" className="underline" onClick={()=>selectMedia("image",undefined)}>{t("ar.media.cancelFile")}</button></div>}
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="manage-video">{t("ar.media.replaceVideo")}</Label>
+              {videoUrl && <a href={videoUrl} target="_blank" rel="noreferrer" className="text-sm underline">{t("ar.media.currentVideo")}</a>}
+              <Input id="manage-video" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" onChange={e=>{selectMedia("video",e.currentTarget.files?.[0]);e.currentTarget.value="";}} />
+              {media?.video && <div className="flex items-center justify-between gap-2 text-xs"><span className="break-all">{media.video.name}</span><button type="button" className="underline" onClick={()=>selectMedia("video",undefined)}>{t("ar.media.cancelFile")}</button></div>}
+              {media?.video && !isPackedAlphaVideoName(media.video.name) && <label className="grid gap-1 text-sm">
+                {t("ar.media.background")}
+                <select className="rounded-md border border-stone-500/60 bg-transparent p-2" value={media.mode} onChange={e=>setSelection({...media,mode:e.target.value as VideoBackground})}>
+                  <option value="auto">{t("ar.media.auto")}</option><option value="black">{t("ar.media.black")}</option><option value="keep">{t("ar.media.keep")}</option>
+                </select>
+                <span className="text-xs">{t("ar.media.backgroundHint")}</span>
+              </label>}
+            </div>
+            {progress && <p role="status" className="text-sm">{progress}</p>}
+          </fieldset>
 
           <div>
             <Label className="text-xs font-medium text-stone-300">{t("ar.manager.visibility")}</Label>

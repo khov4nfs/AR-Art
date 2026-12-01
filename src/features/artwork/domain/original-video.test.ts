@@ -29,7 +29,7 @@ test("accepts VER 1 and VER 2 original alpha MOV files for conversion on save", 
 
 test("converts all WebM, MOV, and oversized MP4 for reliable alpha playback", () => {
   assert.equal(videoNeedsConversion(original("clip.mp4", "video/mp4", 7 * 1024 * 1024)), true);
-  assert.equal(videoNeedsConversion(original("clip.mp4", "video/mp4", 5 * 1024 * 1024)), false);
+  assert.equal(videoNeedsConversion(original("clip.mp4", "video/mp4", 5 * 1024 * 1024)), true);
   assert.equal(videoNeedsConversion(original("clip.webm", "video/webm", 5 * 1024 * 1024)), true);
   assert.equal(videoNeedsConversion(original("clip.mov", "video/quicktime", 5 * 1024 * 1024)), true);
 });

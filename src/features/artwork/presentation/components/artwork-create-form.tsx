@@ -30,6 +30,7 @@ import {
   type ArtworkCreateFormValues,
 } from "@/features/artwork/domain/artwork-create-form-schema";
 import { isPackedAlphaVideoName, validateOriginalVideo, videoNeedsConversion } from "@/features/artwork/domain/original-video";
+import type { VideoBackground } from "@/features/artwork/domain/video-background";
 import { convertVideoForAr } from "@/features/artwork/presentation/lib/convert-video-for-ar";
 import { ArCompositionPreview } from "@/features/artwork/presentation/components/ar-composition-preview";
 import { segmentForeground } from "@/features/artwork/presentation/lib/segment-foreground";
@@ -129,6 +130,7 @@ export function ArtworkCreateForm({
   const [conversionError, setConversionError] = useState<string | null>(null);
   const [conversionMessage, setConversionMessage] = useState<string | null>(null);
   const [converting, setConverting] = useState(false);
+  const [videoBackground, setVideoBackground] = useState<VideoBackground>("auto");
   const [submitAttempted, setSubmitAttempted] = useState(false);
 
   const {
@@ -395,7 +397,7 @@ export function ArtworkCreateForm({
 
       setConverting(true);
       const auth = await getAuthHeaders();
-      const converted = await convertVideoForAr(source, auth, setConversionMessage);
+      const converted = await convertVideoForAr(source, auth, setConversionMessage, videoBackground);
       setConversionMessage("Preparing the animation for your artwork image…");
       const target = getValues().targetImage;
       if (!target) throw new Error("Upload the artwork image visitors will scan.");
@@ -668,6 +670,15 @@ export function ArtworkCreateForm({
                     </div>
                   );
                 })}
+                {firstVideo && !isPackedAlphaVideoName(firstVideo.name) ? (
+                  <label className="grid gap-1 text-sm text-white/75">
+                    {t("ar.media.background")}
+                    <select disabled={converting || isSubmitting} className="rounded-md border border-white/20 bg-[#17171a] p-2 text-white" value={videoBackground} onChange={e=>setVideoBackground(e.target.value as VideoBackground)}>
+                      <option value="auto">{t("ar.media.auto")}</option><option value="black">{t("ar.media.black")}</option><option value="keep">{t("ar.media.keep")}</option>
+                    </select>
+                    <span className="text-xs text-white/50">{t("ar.media.backgroundHint")}</span>
+                  </label>
+                ) : null}
                 {conversionMessage ? <p role="status" className="text-xs text-amber-200/75">{language === "vi" ? t("ar.create.preparing") : conversionMessage}</p> : null}
                 {submitAttempted && conversionError ? <p role="alert" className="text-xs text-rose-200/80">{localizedArFormError(conversionError, language, t, "ar.create.errorVideo")}</p> : null}
                 {submitAttempted && errors.spatialLayers?.message ?
