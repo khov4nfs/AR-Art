@@ -91,6 +91,10 @@ const unauthorizedUpload = await request("/api/artworks/uploads", {
   body: Buffer.from("bad upload"),
 });
 assert.equal(unauthorizedUpload.status, 401);
+const unauthorizedEdit = await request("/api/studio/products/" + randomUUID() + "/media", {
+  method: "PATCH", headers: { origin: base }, body: new FormData(),
+});
+assert.equal(unauthorizedEdit.status, 401, "Media edits require authentication");
 
 const missingView = await request("/api/gallery/views/unknown-artwork-123", {
   method: "POST", headers: { origin: base },

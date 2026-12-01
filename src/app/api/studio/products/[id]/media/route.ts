@@ -54,7 +54,7 @@ async function pngInfo(bytes:Buffer, mask=false) {
     // Force full decoding. The foreground must contain visible object pixels
     // and transparent pixels, not simply a malformed/empty RGBA file.
     if(mask){
-      const raw=await image.ensureAlpha().raw().toBuffer();
+      const raw=await image.toColourspace("srgb").ensureAlpha().raw().toBuffer();
       let visible=0,transparent=0;
       for(let i=3;i<raw.length;i+=4){if(raw[i]>=192)visible++;if(raw[i]<=32)transparent++;}
       if(visible<raw.length/4*.015||transparent<raw.length/4*.01)fail("Foreground mask is empty or has no transparent background.");

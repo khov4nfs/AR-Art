@@ -1,4 +1,4 @@
-import { blackMatteFrame, validVideoBackground, videoAlphaFilter, videoHasAlpha, type VideoBackground } from "@/features/artwork/domain/video-background";
+import { packedAlphaFilter, blackMatteFrame, validVideoBackground, videoAlphaFilter, videoHasAlpha, type VideoBackground } from "@/features/artwork/domain/video-background";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -152,6 +152,7 @@ async function convert(directory: string, byteCount: number, background: VideoBa
   const output = path.join(directory, "converted.alpha.mp4");
   if ((await stat(source)).size !== byteCount) fail("Original video upload is incomplete.", 409);
 
+  const started = Date.now();
   let probe: {
     streams?: Array<{ width?: number; height?: number; duration?: string; codec_name?: string; pix_fmt?: string; tags?: { alpha_mode?: string } }>;
     format?: { duration?: string };
@@ -191,29 +192,28 @@ async function convert(directory: string, byteCount: number, background: VideoBa
       detected = true;
       for (const fraction of [.15,.5,.85]) {
         const sample = await run(ffmpeg, ["-v","error","-nostdin","-threads","1","-ss",String(duration*fraction),
-          "-i",source,"-an","-frames:v","1","-vf","scale=32:32,format=rgb24","-f","rawvideo","pipe:1"],
+          "-i",source,"-an","-frames:v","1","-filter_threads","1","-vf","scale=32:32,format=rgb24","-f","rawvideo","pipe:1"],
           {encoding:"buffer",timeout:4000,maxBuffer:32*1024});
         if(!blackMatteFrame(sample.stdout)){detected=false;break;}
       }
     } catch { detected=false; }
   }
   const matte = videoAlphaFilter(hasAlpha,background,detected);
-  const started = Date.now();
   for (const crf of [24, 29, 34]) {
     const remaining = 82_000 - (Date.now() - started);
     if (remaining < 5_000) fail("Video conversion timed out. Try a shorter video.", 422);
     try {
       // Embed RGB and alpha in one conventional H.264 stream for Safari/WebGL.
       // The shader uses the left half as color and right half as an alpha mask.
-      const decoder = video?.codec_name === "vp9" && video.tags?.alpha_mode === "1"
-        ? ["-c:v", "libvpx-vp9"]
+      const decoder = video?.tags?.alpha_mode === "1" && ["vp8","vp9"].includes(video.codec_name ?? "")
+        ? ["-c:v", video.codec_name === "vp9" ? "libvpx-vp9" : "libvpx"]
         : [];
       await run(ffmpeg, [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-filter_complex_threads", "1", "-threads", "2",
         ...decoder, "-i", source, "-an",
         "-filter_complex",
-        "[0:v]scale=w='min(iw,960)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba" + matte + ",split=2[clr][trans];[clr]format=yuv420p[c];[trans]alphaextract,format=yuv420p[a];[c][a]hstack=inputs=2,format=yuv420p[v]",
+        packedAlphaFilter(matte),
         "-map", "[v]",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", String(crf),
         "-threads", "2", "-pix_fmt", "yuv420p", "-movflags", "+faststart",

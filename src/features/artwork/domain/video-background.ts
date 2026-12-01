@@ -22,3 +22,8 @@ export function videoAlphaFilter(hasAlpha: boolean, mode: VideoBackground, detec
 export function videoHasAlpha(pixFmt: string | undefined, alphaMode: string | undefined) {
   return alphaMode==="1" || /^(yuva|rgba|bgra|argb|abgr|gbrap|ya[0-9]|ayuv|vuya|pal8)/i.test(pixFmt??"");
 }
+
+
+export function packedAlphaFilter(matte: string): string {
+  return "[0:v]scale=w='min(iw,960)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba" + matte + ",split=2[clr][trans];[clr]format=yuv420p[c];[trans]alphaextract,format=yuv420p[a];[c][a]hstack=inputs=2,format=yuv420p[v]";
+}
