@@ -2,7 +2,7 @@ import { packedAlphaFilter, blackMatteFrame, validVideoBackground, videoAlphaFil
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { open, mkdir, readFile, readdir, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { open, mkdir, readFile, readdir, rm, stat, statfs, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -15,6 +15,7 @@ import {
   conversionChunkCount,
 } from "@/features/artwork/domain/original-video";
 import { ARTWORK_UPLOAD_MAX_FILE_SIZE } from "@/features/artwork/domain/artwork-create-form-schema";
+import { ConversionLocks, MAX_PENDING_CONVERSIONS, sessionExpired, remainingUploadBytes } from "@/features/artwork/domain/video-conversion-sessions";
 import { isVideoConverterToolUnavailable } from "@/features/artwork/domain/video-converter-errors";
 import { getRequestUser } from "@/features/auth/infrastructure/local/request-user";
 
@@ -22,7 +23,10 @@ export const runtime = "nodejs";
 
 const run = promisify(execFile);
 const root = path.join(tmpdir(), "ar-art-video-conversions");
-const sessionLifetimeMs = 30 * 60 * 1000;
+// Shared across route module reloads in the supported single-process deployment.
+const processState = globalThis as typeof globalThis & { arVideoConversionLocks?: ConversionLocks };
+const locks = processState.arVideoConversionLocks ??= new ConversionLocks();
+const sessionKey = (id: string) => "session:" + id;
 
 function resolveBinary(envVar: string | undefined, name: string): string {
   if (envVar && existsSync(/*turbopackIgnore: true*/ envVar)) return envVar;
@@ -86,7 +90,8 @@ async function getSession(id: string, userId: string) {
     return fail("Video conversion session expired or missing.", 404);
   }
   if (info.owner !== userId) fail("Video conversion session is not yours.", 403);
-  if (Date.now() - info.created > sessionLifetimeMs) {
+  const sourceStats = await stat(path.join(directory, "source.video")).catch(() => null);
+  if (sessionExpired(info.created, sourceStats?.mtimeMs ?? info.created)) {
     await rm(directory, { recursive: true, force: true });
     fail("Video conversion session expired. Try saving again.", 410);
   }
@@ -95,35 +100,43 @@ async function getSession(id: string, userId: string) {
 
 async function cleanupExpiredSessions() {
   await mkdir(root, { recursive: true, mode: 0o700 });
-  const encodingLock = path.join(root, ".encoding.lock");
-  const lockStats = await stat(encodingLock).catch(() => null);
-  if (lockStats && Date.now() - lockStats.mtimeMs > 2 * 60 * 1000) {
-    await rm(encodingLock, { force: true });
-  }
   const entries = await readdir(root, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
+    const release = locks.tryAcquire(sessionKey(entry.name));
+    if (!release) continue; // Never remove an in-flight upload or encoding.
     const directory = path.join(root, entry.name);
     try {
-      const meta = JSON.parse(await readFile(path.join(directory, "session.json"), "utf8")) as Session;
-      if (Date.now() - meta.created > sessionLifetimeMs) {
+      let meta: Session | null = null;
+      try {
+        meta = JSON.parse(await readFile(path.join(directory, "session.json"), "utf8")) as Session;
+      } catch { /* An interrupted init may have left an incomplete directory. */ }
+      const sourceStats = await stat(path.join(directory, "source.video")).catch(() => null);
+      const directoryStats = await stat(directory).catch(() => null);
+      const created = meta?.created ?? directoryStats?.mtimeMs;
+      if (created !== undefined && sessionExpired(created, sourceStats?.mtimeMs ?? created)) {
         await rm(directory, { recursive: true, force: true });
       }
-    } catch {
-      const stats = await stat(directory).catch(() => null);
-      if (stats && Date.now() - stats.mtimeMs > sessionLifetimeMs) {
-        await rm(directory, { recursive: true, force: true });
-      }
+    } finally {
+      release();
     }
   }
 }
 
-async function sessionLock(directory: string) {
-  try {
-    return await open(path.join(directory, ".lock"), "wx", 0o600);
-  } catch {
-    return fail("A conversion operation is already running for this video.", 409);
+async function reservedUploadBytes(entries: { name: string }[]) {
+  let reserved = 0;
+  for (const entry of entries) {
+    const directory = path.join(root, entry.name);
+    try {
+      const meta = JSON.parse(await readFile(path.join(directory, "session.json"), "utf8")) as Session;
+      const source = await stat(path.join(directory, "source.video"));
+      reserved += remainingUploadBytes(meta.bytes, source.size);
+    } catch {
+      // Concurrent completion may remove a session; reserve conservatively.
+      reserved += AR_VIDEO_MAX_SOURCE_SIZE;
+    }
   }
+  return reserved;
 }
 
 async function readChunk(request: Request, expectedLength: number) {
@@ -255,35 +268,48 @@ export async function POST(request: Request) {
         fail("Original video must be between 1 byte and 240 MB.", 413);
       }
       await ensureVideoConverterReady();
-      await cleanupExpiredSessions();
-      const active = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory());
-      if (active.length >= 1) fail("Video converter is busy. Please try again shortly.", 429);
-      const disk = await statfs(root);
-      if (disk.bavail * disk.bsize < bytes + 250 * 1024 * 1024) {
-        fail("Video conversion is temporarily unavailable due to server storage.", 507);
+      const releaseAdmission = locks.tryAcquire("admission");
+      if (!releaseAdmission) fail("Video converter is busy. Please try again shortly.", 429);
+      try {
+        await cleanupExpiredSessions();
+        const active = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory());
+        if (active.length >= MAX_PENDING_CONVERSIONS) fail("Video converter is busy. Please try again shortly.", 429);
+        const reserved = await reservedUploadBytes(active);
+        const disk = await statfs(root);
+        if (disk.bavail * disk.bsize < reserved + bytes + 250 * 1024 * 1024) {
+          fail("Video conversion is temporarily unavailable due to server storage.", 507);
+        }
+        const sessionId = randomUUID();
+        const directory = conversionDirectory(sessionId);
+        await mkdir(directory, { mode: 0o700 });
+        try {
+          await writeFile(path.join(directory, "session.json"), JSON.stringify({
+            owner: user.id, bytes, created: Date.now(), background,
+          } satisfies Session), { flag: "wx", mode: 0o600 });
+          await writeFile(path.join(directory, "source.video"), "", { flag: "wx", mode: 0o600 });
+        } catch (error) {
+          await rm(directory, { recursive: true, force: true });
+          throw error;
+        }
+        return NextResponse.json({
+          id: sessionId,
+          chunkSize: AR_VIDEO_CHUNK_SIZE,
+          chunks: conversionChunkCount(bytes),
+        }, { headers: { "cache-control": "no-store" } });
+      } finally {
+        releaseAdmission();
       }
-      const sessionId = randomUUID();
-      const directory = conversionDirectory(sessionId);
-      await mkdir(directory, { mode: 0o700 });
-      await writeFile(path.join(directory, "session.json"), JSON.stringify({
-        owner: user.id, bytes, created: Date.now(), background,
-      } satisfies Session), { flag: "wx", mode: 0o600 });
-      await writeFile(path.join(directory, "source.video"), "", { flag: "wx", mode: 0o600 });
-      return NextResponse.json({
-        id: sessionId,
-        chunkSize: AR_VIDEO_CHUNK_SIZE,
-        chunks: conversionChunkCount(bytes),
-      }, { headers: { "cache-control": "no-store" } });
     }
 
-    const { directory, info } = await getSession(id, user.id);
-    if (stage === "cancel") {
-      await rm(directory, { recursive: true, force: true });
-      return NextResponse.json({ ok: true });
-    }
-
-    const lock = await sessionLock(directory);
+    conversionDirectory(id); // Validate before allocating a lock key.
+    const releaseSession = locks.tryAcquire(sessionKey(id));
+    if (!releaseSession) fail("A conversion operation is already running for this video.", 409);
     try {
+      const { directory, info } = await getSession(id, user.id);
+      if (stage === "cancel") {
+        await rm(directory, { recursive: true, force: true });
+        return NextResponse.json({ ok: true });
+      }
       if (stage === "chunk") {
         const index = Number(url.searchParams.get("index"));
         const total = conversionChunkCount(info.bytes);
@@ -310,17 +336,16 @@ export async function POST(request: Request) {
       }
 
       if (stage === "finish") {
-        const globalLockPath = path.join(root, ".encoding.lock");
-        let globalLock;
-        try {
-          globalLock = await open(globalLockPath, "wx", 0o600);
-        } catch {
+        const releaseEncoder = locks.tryAcquire("encoder");
+        if (!releaseEncoder) {
+          // Waiting clients keep their completed upload alive without resending it.
+          const now = new Date();
+          await utimes(path.join(directory, "source.video"), now, now);
           fail("Another video is being converted. Please try again shortly.", 429);
         }
         try {
           const result = await convert(directory, info.bytes, validVideoBackground(info.background) ? info.background : "auto");
           const body = result.buffer.slice(result.byteOffset, result.byteOffset + result.byteLength) as ArrayBuffer;
-          await rm(directory, { recursive: true, force: true });
           return new Response(body, {
             status: 200,
             headers: {
@@ -330,18 +355,23 @@ export async function POST(request: Request) {
             },
           });
         } finally {
-          await globalLock.close();
-          await rm(globalLockPath, { force: true });
+          try {
+            await rm(directory, { recursive: true, force: true });
+          } finally {
+            releaseEncoder();
+          }
         }
       }
       return fail("Unsupported video conversion operation.");
     } finally {
-      await lock.close();
-      await rm(path.join(directory, ".lock"), { force: true });
+      releaseSession();
     }
   } catch (error) {
     if (error instanceof ConversionError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
+      return NextResponse.json({ error: error.message }, {
+        status: error.status,
+        headers: error.status === 429 ? { "Retry-After": "2" } : undefined,
+      });
     }
     console.error("Video conversion failed:", error instanceof Error ? error.message : "unknown error");
     return NextResponse.json({ error: "Video converter is temporarily unavailable." }, { status: 500 });
