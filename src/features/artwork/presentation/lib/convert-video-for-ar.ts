@@ -19,12 +19,24 @@ async function messageFromResponse(response: Response, stage: ConversionStage): 
   }
 }
 
-async function request(stage: ConversionStage, url: string, options: RequestInit) {
-  let response: Response;
-  try { response = await fetch(url, options); }
-  catch { throw new Error(`Video conversion request failed (${stage}, network).`); }
-  if (!response.ok) throw new Error(await messageFromResponse(response, stage));
-  return response;
+async function request(stage: ConversionStage, url: string, options: RequestInit, onWait?: () => void) {
+  const deadline = Date.now() + (stage === "finish" ? 180_000 : 15_000);
+  for (;;) {
+    let response: Response;
+    try { response = await fetch(url, options); }
+    catch { throw new Error(`Video conversion request failed (${stage}, network).`); }
+    if (response.ok) return response;
+    const message = await messageFromResponse(response, stage);
+    // Retry only explicit pre-operation contention, never an ambiguous network
+    // failure or a chunk write that may already have succeeded.
+    const busy = response.status === 429 && (
+      (stage === "init" && message === "Video converter is busy. Please try again shortly.") ||
+      (stage === "finish" && message === "Another video is being converted. Please try again shortly.")
+    );
+    if (!busy || Date.now() + 2000 > deadline) throw new Error(message);
+    onWait?.();
+    await new Promise<void>((resolve) => setTimeout(resolve, 2000));
+  }
 }
 
 /** Upload as 8 MB authenticated chunks so 166–215 MB MOV files pass Cloudflare. */
@@ -69,6 +81,7 @@ export async function convertVideoForAr(
     const completed = await request("finish",
       `/api/videos/convert?stage=finish&id=${encodeURIComponent(session.id)}`,
       { method: "POST", headers: authHeaders },
+      () => onProgress("Converting your video to transparent AR MP4…"),
     );
     const blob = await completed.blob();
     if (!blob.size || blob.size > 6 * 1024 * 1024) {
@@ -77,9 +90,9 @@ export async function convertVideoForAr(
     const baseName = original.name.replace(/\.[^/.]+$/, "");
     return new File([blob], `${baseName}.alpha.mp4`, { type: "video/mp4" });
   } catch (error) {
-    void fetch(
+    await fetch(
       `/api/videos/convert?stage=cancel&id=${encodeURIComponent(session.id)}`,
-      { method: "POST", headers: authHeaders },
+      { method: "POST", headers: authHeaders, signal: AbortSignal.timeout(5000) },
     ).catch(() => {});
     throw error;
   }
