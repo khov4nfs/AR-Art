@@ -16,6 +16,7 @@ import {
 } from "@/features/artwork/domain/original-video";
 import { ARTWORK_UPLOAD_MAX_FILE_SIZE } from "@/features/artwork/domain/artwork-create-form-schema";
 import { ConversionLocks, MAX_PENDING_CONVERSIONS, sessionExpired, remainingUploadBytes } from "@/features/artwork/domain/video-conversion-sessions";
+import { writeVideoChunk } from "@/features/artwork/infrastructure/local/write-video-chunk";
 import { isVideoConverterToolUnavailable } from "@/features/artwork/domain/video-converter-errors";
 import { getRequestUser } from "@/features/auth/infrastructure/local/request-user";
 
@@ -62,7 +63,7 @@ async function ensureVideoConverterReady() {
   }
 }
 
-type Session = { owner: string; bytes: number; created: number; background?: VideoBackground };
+type Session = { owner: string; bytes: number; created: number; background?: VideoBackground; chunkSize?: number };
 
 class ConversionError extends Error {
   constructor(message: string, readonly status: number) {
@@ -156,7 +157,7 @@ async function readChunk(request: Request, expectedLength: number) {
     }
     parts.push(value);
   }
-  if (total !== expectedLength) fail("Incomplete video chunk. Try saving again.");
+  if (total !== expectedLength) fail("Incomplete video chunk. Try saving again.", 408);
   return Buffer.concat(parts, total);
 }
 
@@ -284,7 +285,7 @@ export async function POST(request: Request) {
         await mkdir(directory, { mode: 0o700 });
         try {
           await writeFile(path.join(directory, "session.json"), JSON.stringify({
-            owner: user.id, bytes, created: Date.now(), background,
+            owner: user.id, bytes, created: Date.now(), background, chunkSize: AR_VIDEO_CHUNK_SIZE,
           } satisfies Session), { flag: "wx", mode: 0o600 });
           await writeFile(path.join(directory, "source.video"), "", { flag: "wx", mode: 0o600 });
         } catch (error) {
@@ -311,23 +312,31 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: true });
       }
       if (stage === "chunk") {
-        const index = Number(url.searchParams.get("index"));
-        const total = conversionChunkCount(info.bytes);
+        const rawIndex = url.searchParams.get("index");
+        const index = rawIndex === null ? NaN : Number(rawIndex);
+        // Sessions created before rollout used 8 MiB chunks.
+        const chunkSize = info.chunkSize ?? 8 * 1024 * 1024;
+        const total = conversionChunkCount(info.bytes, chunkSize);
         if (!Number.isSafeInteger(index) || index < 0 || index >= total) {
           fail("Invalid video chunk number.");
         }
-        const offset = index * AR_VIDEO_CHUNK_SIZE;
-        const expectedLength = Math.min(AR_VIDEO_CHUNK_SIZE, info.bytes - offset);
-        const data = await readChunk(request, expectedLength);
+        const offset = index * chunkSize;
+        const expectedLength = Math.min(chunkSize, info.bytes - offset);
+        let data: Buffer;
+        try {
+          data = await readChunk(request, expectedLength);
+        } catch (error) {
+          if (error instanceof ConversionError) throw error;
+          console.warn("AR video chunk body interrupted:", { index, expectedLength, aborted: request.signal.aborted });
+          fail("Video chunk upload interrupted. Please retry.", 408);
+        }
         const source = await open(path.join(directory, "source.video"), "r+");
         try {
-          const current = (await source.stat()).size;
-          if (current !== offset) fail("Video chunks are out of order. Try saving again.", 409);
-          let written = 0;
-          while (written < data.length) {
-            const result = await source.write(data, written, data.length - written, offset + written);
-            if (!result.bytesWritten) fail("Unable to save this video chunk.", 500);
-            written += result.bytesWritten;
+          const result = await writeVideoChunk(source, offset, data);
+          if (result === "conflict") fail("Video chunks are out of order or contain different data. Try saving again.", 409);
+          if (result === "replayed") {
+            const now = new Date();
+            await source.utimes(now, now);
           }
         } finally {
           await source.close();

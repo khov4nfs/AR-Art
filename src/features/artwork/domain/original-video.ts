@@ -2,7 +2,7 @@
 const AR_VIDEO_READY_MAX_SIZE = 6 * 1024 * 1024;
 
 /** Cloudflare-friendly chunks; the original MOV is only used for conversion. */
-export const AR_VIDEO_CHUNK_SIZE = 8 * 1024 * 1024;
+export const AR_VIDEO_CHUNK_SIZE = 2 * 1024 * 1024;
 export const AR_VIDEO_MAX_SOURCE_SIZE = 240 * 1024 * 1024;
 
 const extensions = new Set(["mov", "mp4", "webm"]);
@@ -36,6 +36,6 @@ export function videoNeedsConversion(file: File): boolean {
     file.size <= AR_VIDEO_READY_MAX_SIZE && ["video/mp4","","application/octet-stream"].includes(file.type));
 }
 
-export function conversionChunkCount(size: number) {
-  return Math.ceil(size / AR_VIDEO_CHUNK_SIZE);
+export function conversionChunkCount(size: number, chunkSize = AR_VIDEO_CHUNK_SIZE) {
+  return Math.ceil(size / chunkSize);
 }

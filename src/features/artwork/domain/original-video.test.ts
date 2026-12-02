@@ -23,8 +23,8 @@ test("accepts VER 1 and VER 2 original alpha MOV files for conversion on save", 
   assert.equal(validateOriginalVideo(version2), null);
   assert.equal(videoNeedsConversion(version1), true);
   assert.equal(videoNeedsConversion(version2), true);
-  assert.equal(conversionChunkCount(version1.size), 21);
-  assert.equal(conversionChunkCount(version2.size), 26);
+  assert.equal(conversionChunkCount(version1.size), 84);
+  assert.equal(conversionChunkCount(version2.size), 103);
 });
 
 test("converts all WebM, MOV, and oversized MP4 for reliable alpha playback", () => {
@@ -38,7 +38,7 @@ test("rejects unsupported files and raw videos above the protected upload limit"
   assert.match(validateOriginalVideo(original("photo.png", "image/png", 4000)) ?? "", /MOV/);
   assert.match(validateOriginalVideo(original("video.mov", "video/quicktime", 0)) ?? "", /empty/);
   assert.match(validateOriginalVideo(original("large.mov", "video/quicktime", AR_VIDEO_MAX_SOURCE_SIZE + 1)) ?? "", /240 MB/);
-  assert.equal(AR_VIDEO_CHUNK_SIZE, 8 * 1024 * 1024);
+  assert.equal(AR_VIDEO_CHUNK_SIZE, 2 * 1024 * 1024);
 });
 test("packed alpha naming and settled tracking frame use the finished artwork", () => {
   assert.equal(isPackedAlphaVideoName("VER 1.alpha.mp4"), true);
@@ -63,4 +63,10 @@ test("prepacked alpha MP4 from iOS Files can skip conversion even with generic M
   assert.equal(videoNeedsConversion(original("fern.alpha.mp4", "application/octet-stream", 229900)), false);
   assert.equal(videoNeedsConversion(original("fern.alpha.mp4", "", 7 * 1024 * 1024)), true);
   assert.equal(videoNeedsConversion(original("fern.mp4", "", 229900)), true);
+});
+
+
+test("negotiated legacy chunk size works during server rollout", () => {
+  assert.equal(conversionChunkCount(174257812, 8 * 1024 * 1024), 21);
+  assert.equal(conversionChunkCount(240 * 1024 * 1024), 120);
 });

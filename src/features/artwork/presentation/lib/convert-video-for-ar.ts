@@ -1,6 +1,5 @@
 import type { VideoBackground } from "@/features/artwork/domain/video-background";
 import {
-  AR_VIDEO_CHUNK_SIZE,
   conversionChunkCount,
   validateOriginalVideo,
 } from "@/features/artwork/domain/original-video";
@@ -21,14 +20,31 @@ async function messageFromResponse(response: Response, stage: ConversionStage): 
 
 async function request(stage: ConversionStage, url: string, options: RequestInit, onWait?: () => void) {
   const deadline = Date.now() + (stage === "finish" ? 180_000 : 15_000);
+  let retries = 0;
   for (;;) {
     let response: Response;
     try { response = await fetch(url, options); }
-    catch { throw new Error(`Video conversion request failed (${stage}, network).`); }
+    catch {
+      if (stage === "chunk" && retries < 4) {
+        onWait?.();
+        await new Promise<void>((resolve) => setTimeout(resolve, 500 * 2 ** retries++));
+        continue;
+      }
+      throw new Error(`Video conversion request failed (${stage}, network).`);
+    }
     if (response.ok) return response;
     const message = await messageFromResponse(response, stage);
-    // Retry only explicit pre-operation contention, never an ambiguous network
-    // failure or a chunk write that may already have succeeded.
+    // Chunk replay is now byte-checked and idempotent. Do not retry init or
+    // finish after an ambiguous failure because they create/remove sessions.
+    const transientChunk = stage === "chunk" && (
+      [408, 429, 502, 503, 504].includes(response.status) ||
+      (response.status === 409 && message === "A conversion operation is already running for this video.")
+    );
+    if (transientChunk && retries < 4) {
+      onWait?.();
+      await new Promise<void>((resolve) => setTimeout(resolve, 500 * 2 ** retries++));
+      continue;
+    }
     const busy = response.status === 429 && (
       (stage === "init" && message === "Video converter is busy. Please try again shortly.") ||
       (stage === "finish" && message === "Another video is being converted. Please try again shortly.")
@@ -39,7 +55,7 @@ async function request(stage: ConversionStage, url: string, options: RequestInit
   }
 }
 
-/** Upload as 8 MB authenticated chunks so 166–215 MB MOV files pass Cloudflare. */
+/** Upload in server-negotiated authenticated chunks, with safe replay on transient failures. */
 export async function convertVideoForAr(
   original: File,
   authHeaders: AuthHeaders,
@@ -57,16 +73,16 @@ export async function convertVideoForAr(
   });
 
   const session = (await init.json()) as { id: string; chunkSize: number };
-  if (!session.id || session.chunkSize !== AR_VIDEO_CHUNK_SIZE) {
+  if (!session.id || ![2 * 1024 * 1024, 8 * 1024 * 1024].includes(session.chunkSize)) {
     throw new Error("Video conversion session is invalid.");
   }
 
   try {
-    const chunks = conversionChunkCount(original.size);
+    const chunks = conversionChunkCount(original.size, session.chunkSize);
     for (let index = 0; index < chunks; index += 1) {
       onProgress(`Uploading original video (${index + 1}/${chunks})…`);
-      const start = index * AR_VIDEO_CHUNK_SIZE;
-      const slice = original.slice(start, Math.min(start + AR_VIDEO_CHUNK_SIZE, original.size));
+      const start = index * session.chunkSize;
+      const slice = original.slice(start, Math.min(start + session.chunkSize, original.size));
       await request("chunk",
         `/api/videos/convert?stage=chunk&id=${encodeURIComponent(session.id)}&index=${index}`,
         {
@@ -74,6 +90,7 @@ export async function convertVideoForAr(
           headers: { ...authHeaders, "content-type": "application/octet-stream" },
           body: slice,
         },
+        () => onProgress(`Uploading original video (${index + 1}/${chunks})…`),
       );
     }
 
