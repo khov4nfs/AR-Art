@@ -2,19 +2,42 @@ export type VideoBackground = "auto" | "black" | "keep";
 export function validVideoBackground(value: unknown): value is VideoBackground {
   return value === "auto" || value === "black" || value === "keep";
 }
-// A conservative matte heuristic, not semantic video segmentation. Require
-// dark, nearly neutral pixels in all four corners of every sampled frame.
-export function blackMatteFrame(rgb: Uint8Array, side = 32): boolean {
-  if (side < 8 || rgb.length !== side * side * 3) return false;
-  for (const y0 of [0,side-4]) for (const x0 of [0,side-4]) {
-    let dark = 0;
-    for (let y=y0;y<y0+4;y++) for(let x=x0;x<x0+4;x++) {
-      const i=(y*side+x)*3, r=rgb[i],g=rgb[i+1],b=rgb[i+2];
-      if(Math.max(r,g,b)<=24 && Math.max(r,g,b)-Math.min(r,g,b)<=12) dark++;
-    }
-    if(dark<14)return false;
+// Black matte is not semantic segmentation. Animated foreground can cross
+// corners, so measure neutral dark background connected to the outer border.
+// Ignore nearly blank black transitions when making a sequence decision.
+export type MatteFrame = "matte" | "blank" | "other";
+export const MATTE_SAMPLE_FRACTIONS = [.10,.25,.40,.55,.70,.85] as const;
+export function classifyBlackMatteFrame(rgb: Uint8Array, side = 32): MatteFrame {
+  if (!Number.isInteger(side) || side < 8 || side > 128 || rgb.length !== side*side*3) return "other";
+  const n=side*side, dark=new Uint8Array(n);
+  let total=0;
+  for(let i=0;i<n;i++){
+    const r=rgb[i*3],g=rgb[i*3+1],b=rgb[i*3+2];
+    if(Math.max(r,g,b)<=24 && Math.max(r,g,b)-Math.min(r,g,b)<=12){dark[i]=1;total++;}
   }
-  return true;
+  if(total/n>=.97)return "blank";
+  if(total/n<.30)return "other";
+  const sides=[0,0,0,0];
+  const seen=new Uint8Array(n), queue:number[]=[];
+  const visit=(i:number)=>{if(dark[i]&&!seen[i]){seen[i]=1;queue.push(i);}};
+  for(let k=0;k<side;k++){
+    const edges=[k,(side-1)*side+k,k*side,k*side+side-1];
+    edges.forEach((i,j)=>{sides[j]+=dark[i];visit(i);});
+  }
+  // Letterboxing or a single dark edge is insufficient.
+  if(sides.filter(v=>v/side>=.25).length<3 || sides.reduce((a,b)=>a+b,0)/(4*side)<.50)return "other";
+  for(let q=0;q<queue.length;q++){
+    const i=queue[q],x=i%side,y=Math.floor(i/side);
+    if(x>0)visit(i-1);if(x<side-1)visit(i+1);
+    if(y>0)visit(i-side);if(y<side-1)visit(i+side);
+  }
+  return queue.length/n>=.30 && queue.length/total>=.80 ? "matte" : "other";
+}
+export function blackMatteFrame(rgb: Uint8Array, side = 32): boolean {
+  return classifyBlackMatteFrame(rgb,side)==="matte";
+}
+export function blackMatteSequence(frames: readonly MatteFrame[]): boolean {
+  return frames.filter(f=>f==="matte").length>=2 && frames.every(f=>f==="blank"||f==="matte");
 }
 export function videoAlphaFilter(hasAlpha: boolean, mode: VideoBackground, detected: boolean): string {
   return !hasAlpha && (mode==="black" || (mode==="auto" && detected)) ? ",colorkey=0x000000:0.09:0.10" : "";
