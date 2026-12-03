@@ -31,6 +31,12 @@ export function classifyBlackMatteFrame(rgb: Uint8Array, side = 32): MatteFrame 
     if(x>0)visit(i-1);if(x<side-1)visit(i+1);
     if(y>0)visit(i-side);if(y<side-1)visit(i+side);
   }
+  // Bars may connect to three or four edges, but a true matte should
+  // also surround the subject inside the image, not only at the edges.
+  const lo=Math.floor(side/4), hi=side-lo;
+  let interior=0;
+  for(let y=lo;y<hi;y++)for(let x=lo;x<hi;x++)interior+=seen[y*side+x];
+  if(interior/((hi-lo)**2)<.15)return "other";
   return queue.length/n>=.30 && queue.length/total>=.80 ? "matte" : "other";
 }
 export function blackMatteFrame(rgb: Uint8Array, side = 32): boolean {
