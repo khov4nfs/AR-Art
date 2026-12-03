@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -65,7 +65,7 @@ export function sniffMedia(buf: Buffer): SniffedMedia {
 }
 
 /**
- * Convert a HEIC / HEIF buffer to standard JPEG using ffmpeg.
+ * Convert HEIC/HEIF to JPEG with FFmpeg or the production libheif decoder.
  */
 export async function convertHeicBufferToJpeg(heicBuffer: Buffer): Promise<Buffer> {
   const ffmpeg = resolveFfmpegBinary();
@@ -96,6 +96,31 @@ export async function convertHeicBufferToJpeg(heicBuffer: Buffer): Promise<Buffe
     }
 
     return Buffer.from(stdout);
+  } catch (ffmpegError) {
+    // HEIC still-image demuxing differs between FFmpeg builds.
+    const directory = await mkdtemp(path.join(tmpdir(), "everie-heif-"));
+    try {
+      const output = path.join(directory, "image.jpg");
+      for (const binary of ["heif-dec", "heif-convert"]) {
+        try {
+          await run(binary, [tmpIn, output], { timeout: 15000, maxBuffer: 256 * 1024 });
+          const files = (await readdir(directory)).filter((file) => /^image(?:-[0-9]+)?\.jpg$/.test(file)).sort();
+          const first = files.includes("image.jpg") ? "image.jpg" : files[0];
+          if (!first) throw new Error("HEIF decoder produced no JPEG.");
+          const file = path.join(directory, first);
+          const size = (await stat(file)).size;
+          if (size < 100 || size > 30 * 1024 * 1024) throw new Error("Invalid JPEG size.");
+          const bytes = await readFile(file);
+          if (sniffMedia(bytes) === "jpg") return bytes;
+          throw new Error("HEIF decoder produced invalid JPEG.");
+        } catch {
+          for (const file of await readdir(directory)) await rm(path.join(directory, file), { force: true });
+        }
+      }
+      throw ffmpegError;
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   } finally {
     await rm(tmpIn, { force: true }).catch(() => {});
   }

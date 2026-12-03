@@ -72,23 +72,7 @@ if ! docker buildx version >/dev/null 2>&1; then
   apt_install "$buildx_pkg"
 fi
 docker buildx version >/dev/null
-# Only the preflight/maintenance inspection needs host Node. The app builds
-# and runs in Docker. Never change a system Node installation.
-temp=""
-trap 'if [[ -n "$temp" ]]; then rm -rf -- "$temp"; fi' EXIT
-if ! command -v node >/dev/null || ! node -e 'process.exit(Number(process.versions.node.split(".")[0])>=22?0:1)'; then
-  case "$(uname -m)" in x86_64) arch=x64;; aarch64|arm64) arch=arm64;; *) die "Automatic Node setup supports x64 and arm64.";; esac
-  version=24.22.3
-  file="node-v$version-linux-$arch.tar.xz"
-  url="https://nodejs.org/dist/v$version"
-  temp="$(mktemp -d)"
-  log "Preparing temporary Node $version for production preflight"
-  curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' "$url/$file" -o "$temp/$file"
-  curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' "$url/SHASUMS256.txt" -o "$temp/SHASUMS256.txt"
-  (cd "$temp"; awk -v f="$file" '$2==f {print; found++} END {if(found!=1)exit 1}' SHASUMS256.txt > selected.sha256; sha256sum -c selected.sha256; tar -xJf "$file")
-  export PATH="$temp/node-v$version-linux-$arch/bin:$PATH"
-fi
-node -e 'if(Number(process.versions.node.split(".")[0])<22)process.exit(1)'
+# Host Node is provisioned by the operator; no installation/version probe.
 log "Checking existing production volumes, credentials and reverse-proxy network for $SITE_URL"
 bash deploy/production.sh check
 if [[ "${1:-}" == --check ]]; then exit 0; fi
