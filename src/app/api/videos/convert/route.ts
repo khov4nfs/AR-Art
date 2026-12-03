@@ -1,4 +1,4 @@
-import { packedAlphaFilter, blackMatteFrame, validVideoBackground, videoAlphaFilter, videoHasAlpha, type VideoBackground } from "@/features/artwork/domain/video-background";
+import { packedAlphaFilter, classifyBlackMatteFrame, blackMatteSequence, MATTE_SAMPLE_FRACTIONS, type MatteFrame, validVideoBackground, videoAlphaFilter, videoHasAlpha, type VideoBackground } from "@/features/artwork/domain/video-background";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -203,13 +203,16 @@ async function convert(directory: string, byteCount: number, background: VideoBa
   let detected = false;
   if (!hasAlpha && background === "auto") {
     try {
-      detected = true;
-      for (const fraction of [.15,.5,.85]) {
+      const samples: MatteFrame[] = [];
+      for (const fraction of MATTE_SAMPLE_FRACTIONS) {
         const sample = await run(ffmpeg, ["-v","error","-nostdin","-threads","1","-ss",String(duration*fraction),
           "-i",source,"-an","-frames:v","1","-filter_threads","1","-vf","scale=32:32,format=rgb24","-f","rawvideo","pipe:1"],
           {encoding:"buffer",timeout:4000,maxBuffer:32*1024});
-        if(!blackMatteFrame(sample.stdout)){detected=false;break;}
+        const classification = classifyBlackMatteFrame(sample.stdout);
+        samples.push(classification);
+        if (classification === "other") break;
       }
+      detected = blackMatteSequence(samples);
     } catch { detected=false; }
   }
   const matte = videoAlphaFilter(hasAlpha,background,detected);
