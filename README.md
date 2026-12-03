@@ -217,8 +217,11 @@ Trên VPS production hiện có, từ source mới hoặc ZIP đã giải nén:
 sudo bash deploy/setup-server.sh
 ```
 
-Một lệnh cài công cụ host còn thiếu, build Docker với đầy đủ npm packages,
-FFmpeg và AI assets, chuẩn bị foreground cũ, backup, chạy web và smoke test
-HTTPS. Giữ nguyên production data, uploads, SESSION_SECRET và proxy.
+Một lệnh từ ZIP đã giải nén: cài công cụ host còn thiếu, build Docker với
+npm packages (bao gồm native optional dependencies), chạy postinstall để
+cài FFmpeg/FFprobe, libheif và tải AI assets, backup và chạy web.
+Node.js host có sẵn; không cài Cloudflared, Chromium hoặc chạy test trong setup.
+Giữ readiness HTTPS để rollback an toàn. Foreground cũ là maintenance opt-in
+(EVERIE_BACKFILL_LEGACY_FOREGROUND=1). Giữ nguyên production data, uploads, SESSION_SECRET và proxy.
 Xem [hướng dẫn bàn giao production](deploy/HANDOFF.md) về điều kiện cần có
 và rollback. Không dùng `setup:start` (local/demo) để thay thế deployment này.

@@ -69,12 +69,14 @@ sudo bash deploy/setup-server.sh
 This uses https://everievn.com with Secure cookies, binds the web container
 to 0.0.0.0:3000 inside the existing vms_edge network, and publishes no new
 host port. It installs missing host prerequisites from configured trusted
-Debian/Ubuntu apt repositories, uses a checksum-verified temporary Node
-binary if host Node is older than 22, and invokes the existing safe deploy
-pipeline. Docker installs locked npm dependencies, native runtime libraries,
-FFmpeg/FFprobe, DINOv2, SlimSAM, ONNX and WASM. Only if legacy masks are
-missing, an isolated non-networked maintenance container with Chromium
-and its system libraries generates them using a read-only registry mount.
+Debian/Ubuntu apt repositories and invokes the existing safe deploy pipeline.
+Host Node is provisioned by the operator, without automatic setup/version probing.
+Docker explicitly runs postinstall to install FFmpeg/FFprobe, libheif and codec
+libraries in the shared builder/runner base and prepare DINOv2, SlimSAM, ONNX
+and WASM before build. Locked npm dependencies include native optional packages.
+Normal deploy does not install Chromium or Cloudflared, or run test suites.
+Legacy foreground maintenance is opt-in via EVERIE_BACKFILL_LEGACY_FOREGROUND=1;
+the existing isolated maintenance image then generates missing masks.
 The previous web remains running during build/preparation. Use a low-write
 maintenance window; existing backup semantics are unchanged.
 

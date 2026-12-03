@@ -93,13 +93,44 @@ async function ensureFfmpegTools() {
   }
 }
 
-async function main() {
-  await ensureFfmpegTools();
+// The production Docker base invokes this mode as root during image build.
+// Never install OS packages as part of a normal workstation npm install.
+function installProductionMedia() {
+  const options = { stdio: "inherit", env: { ...process.env, DEBIAN_FRONTEND: "noninteractive" } };
+  execFileSync("apt-get", ["update"], options);
+  const packages = ["ffmpeg", "libheif-examples", "ca-certificates"];
+  // Debian releases with split libheif plugins require an explicit decoder
+  // when installing with --no-install-recommends.
+  for (const plugin of ["libheif-plugin-libde265", "libheif-plugin-aomdec"]) {
+    try {
+      execFileSync("apt-cache", ["show", plugin], { stdio: "ignore" });
+      packages.push(plugin);
+    } catch { /* Older releases bundle the decoder. */ }
+  }
+  execFileSync("apt-get", ["install", "-y", "--no-remove", "--no-install-recommends", ...packages], options);
+  execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
+  execFileSync("ffprobe", ["-version"], { stdio: "ignore" });
+  const encoders = execFileSync("ffmpeg", ["-hide_banner", "-encoders"], { encoding: "utf8" });
+  if (!/\blibx264\b/.test(encoders)) throw new Error("Production FFmpeg requires libx264.");
+  const decoders = execFileSync("ffmpeg", ["-hide_banner", "-decoders"], { encoding: "utf8" });
+  for (const decoder of ["prores", "libvpx", "libvpx-vp9"]) {
+    if (!decoders.includes(decoder)) throw new Error("Missing FFmpeg decoder: " + decoder);
+  }
+  console.log("[postinstall] Production media libraries installed.");
 }
 
-main().catch((err) => {
-  console.warn("[postinstall] Non-fatal existing tool setup notice:", err);
-}).then(async () => {
+async function main() {
+  if (process.argv.includes("--production-system")) {
+    installProductionMedia();
+    return;
+  }
+  if (!process.argv.includes("--production-assets")) {
+    // Preserve existing non-production behavior.
+    await ensureFfmpegTools().catch((error) => {
+      console.warn("[postinstall] Non-fatal existing tool setup notice:", error);
+    });
+  }
+
   // Run in a separate process so failure propagates to npm install.
   try {
     await run(process.execPath, [join(root, "scripts", "prepare-ar-assets.mjs")], { timeout: 1500000, maxBuffer: 1024 * 1024 }).then(({ stdout, stderr }) => {
@@ -110,4 +141,9 @@ main().catch((err) => {
     console.error("[postinstall] Required AR asset setup failed:", error.stderr || error.message);
     process.exitCode = 1;
   }
+}
+
+main().catch((error) => {
+  console.error("[postinstall] Required production setup failed:", error.message);
+  process.exitCode = 1;
 });

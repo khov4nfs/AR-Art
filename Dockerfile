@@ -9,6 +9,14 @@
 # To ensure security and compatibility, update the NODE_VERSION ARG when the project's Node baseline changes.
 ARG NODE_VERSION=24-slim
 
+# Shared production runtime: install native media libraries once through the
+# trusted application postinstall, then inherit them in builder and runner.
+FROM node:${NODE_VERSION} AS media-runtime
+COPY scripts/postinstall.mjs /tmp/everie-postinstall.mjs
+RUN node /tmp/everie-postinstall.mjs --production-system \
+    && rm -f /tmp/everie-postinstall.mjs \
+    && rm -rf /var/lib/apt/lists/*
+
 FROM node:${NODE_VERSION} AS dependencies
 
 # Set working directory
@@ -22,7 +30,7 @@ RUN --mount=type=cache,target=/root/.npm \
   --mount=type=cache,target=/usr/local/share/.cache/yarn \
   --mount=type=cache,target=/root/.local/share/pnpm/store \
   if [ -f package-lock.json ]; then \
-  npm ci --ignore-scripts --no-audit --no-fund; \
+  npm ci --include=dev --include=optional --ignore-scripts --no-audit --no-fund; \
   elif [ -f yarn.lock ]; then \
   corepack enable yarn && yarn install --frozen-lockfile --production=false; \
   elif [ -f pnpm-lock.yaml ]; then \
@@ -35,7 +43,7 @@ RUN --mount=type=cache,target=/root/.npm \
 # Stage 2: Build Next.js application in standalone mode
 # ============================================
 
-FROM node:${NODE_VERSION} AS builder
+FROM media-runtime AS builder
 
 # Set working directory
 WORKDIR /app
@@ -63,7 +71,7 @@ ENV NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL}
 # cached fetch responses from the build won't be available at runtime.
 RUN --mount=type=cache,target=/root/.cache/everie-ar \
   if [ -f package-lock.json ]; then \
-  AR_ASSET_CACHE_DIR=/root/.cache/everie-ar npm run build; \
+  export AR_ASSET_CACHE_DIR=/root/.cache/everie-ar; npm run postinstall -- --production-assets && npm run build; \
   elif [ -f yarn.lock ]; then \
   corepack enable yarn && yarn build; \
   elif [ -f pnpm-lock.yaml ]; then \
@@ -94,13 +102,7 @@ ENTRYPOINT ["node", "scripts/backfill-ar-foreground.mjs"]
 # Stage 3: Run Next.js application
 # ============================================
 
-FROM node:${NODE_VERSION} AS runner
-
-# Video alpha conversion runs ffmpeg/ffprobe on the server.
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
-    && ffmpeg -version >/dev/null && ffprobe -version >/dev/null \
-    && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264 \
-    && rm -rf /var/lib/apt/lists/*
+FROM media-runtime AS runner
 
 # Set working directory
 WORKDIR /app

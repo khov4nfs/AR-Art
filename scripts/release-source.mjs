@@ -55,7 +55,7 @@ async function main() {
       blocked.map(entry => "  " + JSON.stringify(entry.path)).join("\n"));
   }
   const paths = new Set(entries.map(entry => entry.path));
-  for (const required of ["package.json", "package-lock.json", "Dockerfile", ".dockerignore", ".npmrc", "scripts/postinstall.mjs", "deploy/production.sh"]) {
+  for (const required of ["package.json", "package-lock.json", "Dockerfile", ".dockerignore", ".npmrc", "scripts/postinstall.mjs", "scripts/prepare-ar-assets.mjs", "public/ar/physical-assets.mjs", "deploy/setup-server.sh", "deploy/production.sh", "deploy/docker-compose.vps.yml", "deploy/verify-production.mjs"]) {
     if (!paths.has(required)) throw new Error("Ref is missing required release file: " + required);
   }
 
