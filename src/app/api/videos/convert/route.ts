@@ -1,4 +1,4 @@
-import { packedAlphaFilter, classifyBlackMatteFrame, blackMatteSequence, MATTE_SAMPLE_FRACTIONS, type MatteFrame, validVideoBackground, videoAlphaFilter, videoHasAlpha, type VideoBackground } from "@/features/artwork/domain/video-background";
+import { packedAlphaFilter } from "@/features/artwork/domain/video-background";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -63,7 +63,7 @@ async function ensureVideoConverterReady() {
   }
 }
 
-type Session = { owner: string; bytes: number; created: number; background?: VideoBackground; chunkSize?: number };
+type Session = { owner: string; bytes: number; created: number; chunkSize?: number };
 
 class ConversionError extends Error {
   constructor(message: string, readonly status: number) {
@@ -161,21 +161,21 @@ async function readChunk(request: Request, expectedLength: number) {
   return Buffer.concat(parts, total);
 }
 
-async function convert(directory: string, byteCount: number, background: VideoBackground = "auto") {
+async function convert(directory: string, byteCount: number) {
   const source = path.join(directory, "source.video");
   const output = path.join(directory, "converted.alpha.mp4");
   if ((await stat(source)).size !== byteCount) fail("Original video upload is incomplete.", 409);
 
   const started = Date.now();
   let probe: {
-    streams?: Array<{ width?: number; height?: number; duration?: string; codec_name?: string; pix_fmt?: string; tags?: { alpha_mode?: string } }>;
+    streams?: Array<{ width?: number; height?: number; duration?: string; codec_name?: string; tags?: { alpha_mode?: string } }>;
     format?: { duration?: string };
   };
   try {
     const result = await run(
       ffprobe,
       ["-v", "error", "-select_streams", "v:0", "-show_entries",
-        "stream=width,height,duration,codec_name,pix_fmt:stream_tags=alpha_mode:format=duration", "-of", "json", source],
+        "stream=width,height,duration,codec_name:stream_tags=alpha_mode:format=duration", "-of", "json", source],
       { timeout: 12000, maxBuffer: 256 * 1024 },
     );
     probe = JSON.parse(result.stdout) as typeof probe;
@@ -199,23 +199,6 @@ async function convert(directory: string, byteCount: number, background: VideoBa
     fail("Automatic AR conversion supports videos up to 60 seconds.", 422);
   }
 
-  const hasAlpha = videoHasAlpha(video?.pix_fmt, video?.tags?.alpha_mode);
-  let detected = false;
-  if (!hasAlpha && background === "auto") {
-    try {
-      const samples: MatteFrame[] = [];
-      for (const fraction of MATTE_SAMPLE_FRACTIONS) {
-        const sample = await run(ffmpeg, ["-v","error","-nostdin","-threads","1","-ss",String(duration*fraction),
-          "-i",source,"-an","-frames:v","1","-filter_threads","1","-vf","scale=32:32,format=rgb24","-f","rawvideo","pipe:1"],
-          {encoding:"buffer",timeout:4000,maxBuffer:32*1024});
-        const classification = classifyBlackMatteFrame(sample.stdout);
-        samples.push(classification);
-        if (classification === "other") break;
-      }
-      detected = blackMatteSequence(samples);
-    } catch { detected=false; }
-  }
-  const matte = videoAlphaFilter(hasAlpha,background,detected);
   for (const crf of [24, 29, 34]) {
     const remaining = 82_000 - (Date.now() - started);
     if (remaining < 5_000) fail("Video conversion timed out. Try a shorter video.", 422);
@@ -230,7 +213,7 @@ async function convert(directory: string, byteCount: number, background: VideoBa
         "-filter_complex_threads", "1", "-threads", "2",
         ...decoder, "-i", source, "-an",
         "-filter_complex",
-        packedAlphaFilter(matte),
+        packedAlphaFilter(),
         "-map", "[v]",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", String(crf),
         "-threads", "2", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
@@ -264,9 +247,8 @@ export async function POST(request: Request) {
     const id = url.searchParams.get("id") ?? "";
 
     if (stage === "init") {
-      const input = (await request.json()) as { size?: unknown; background?: unknown };
-      if (input.background !== undefined && !validVideoBackground(input.background)) fail("Invalid video background mode.");
-      const background = validVideoBackground(input.background) ? input.background : "auto";
+      const input = (await request.json()) as { size?: unknown };
+      // Ignore obsolete background parameters from older clients. Never key the video.
       const bytes = Number(input.size);
       if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > AR_VIDEO_MAX_SOURCE_SIZE) {
         fail("Original video must be between 1 byte and 240 MB.", 413);
@@ -288,7 +270,7 @@ export async function POST(request: Request) {
         await mkdir(directory, { mode: 0o700 });
         try {
           await writeFile(path.join(directory, "session.json"), JSON.stringify({
-            owner: user.id, bytes, created: Date.now(), background, chunkSize: AR_VIDEO_CHUNK_SIZE,
+            owner: user.id, bytes, created: Date.now(), chunkSize: AR_VIDEO_CHUNK_SIZE,
           } satisfies Session), { flag: "wx", mode: 0o600 });
           await writeFile(path.join(directory, "source.video"), "", { flag: "wx", mode: 0o600 });
         } catch (error) {
@@ -356,7 +338,7 @@ export async function POST(request: Request) {
           fail("Another video is being converted. Please try again shortly.", 429);
         }
         try {
-          const result = await convert(directory, info.bytes, validVideoBackground(info.background) ? info.background : "auto");
+          const result = await convert(directory, info.bytes);
           const body = result.buffer.slice(result.byteOffset, result.byteOffset + result.byteLength) as ArrayBuffer;
           return new Response(body, {
             status: 200,

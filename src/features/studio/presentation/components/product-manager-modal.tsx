@@ -22,8 +22,7 @@ import { Label } from "@/components/atoms/label";
 import { Textarea } from "@/components/atoms/textarea";
 import { Modal } from "@/components/molecules/modal";
 import { artworkMediaVersion } from "@/features/artwork/domain/media-revision";
-import type { VideoBackground } from "@/features/artwork/domain/video-background";
-import { isPackedAlphaVideoName, videoNeedsConversion, validateOriginalVideo } from "@/features/artwork/domain/original-video";
+import { videoNeedsConversion, validateOriginalVideo } from "@/features/artwork/domain/original-video";
 import { convertVideoForAr } from "@/features/artwork/presentation/lib/convert-video-for-ar";
 import { extractImageTarget } from "@/features/artwork/presentation/lib/extract-image-target";
 import { segmentForeground } from "@/features/artwork/presentation/lib/segment-foreground";
@@ -65,7 +64,7 @@ export function ProductManagerModal({
   onDeleted: (productId: string) => void;
 }) {
   const { t, language } = useLanguage();
-  const [selection, setSelection] = useState<{id:string;image?:File;video?:File;mode:VideoBackground}|null>(null);
+  const [selection, setSelection] = useState<{id:string;image?:File;video?:File}|null>(null);
   const media = selection?.id === product?.id ? selection : null;
   const [progress, setProgress] = useState<string|null>(null);
   const [deleteState, dispatchDelete] = useReducer(deleteReducer, {
@@ -147,7 +146,7 @@ export function ProductManagerModal({
         if(media.video){
           const error=validateOriginalVideo(media.video);
           if(error)throw new Error(error);
-          const prepared=videoNeedsConversion(media.video)?await convertVideoForAr(media.video,headers as Record<string,string>,message=>setProgress(language==="vi"?t("ar.media.processing"):message),media.mode):media.video;
+          const prepared=videoNeedsConversion(media.video)?await convertVideoForAr(media.video,headers as Record<string,string>,message=>setProgress(language==="vi"?t("ar.media.processing"):message)):media.video;
           body.set("video",prepared);
         }
         response=await fetch(`/api/studio/products/${product.id}/media`,{method:"PATCH",headers,body});
@@ -213,7 +212,7 @@ export function ProductManagerModal({
   const currentVideo = product.arConfig.layers?.find(l=>l.type==="video"&&l.assetPath)?.assetPath;
   const videoUrl = currentVideo ? product.arAssetUrls[currentVideo] : product.overlayUrl;
   const selectMedia = (key:"image"|"video", file:File|undefined) => {
-    setSelection(prev=>({...((prev?.id===product.id?prev:null)??{id:product.id,mode:"auto" as const}),[key]:file}));
+    setSelection(prev=>({...((prev?.id===product.id?prev:null)??{id:product.id}),[key]:file}));
   };
   const close = () => { if(!isSubmitting){setSelection(null);onClose();} };
 
@@ -340,13 +339,7 @@ export function ProductManagerModal({
               {videoUrl && <a href={videoUrl} target="_blank" rel="noreferrer" className="text-sm underline">{t("ar.media.currentVideo")}</a>}
               <Input id="manage-video" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" onChange={e=>{selectMedia("video",e.currentTarget.files?.[0]);e.currentTarget.value="";}} />
               {media?.video && <div className="flex items-center justify-between gap-2 text-xs"><span className="break-all">{media.video.name}</span><button type="button" className="underline" onClick={()=>selectMedia("video",undefined)}>{t("ar.media.cancelFile")}</button></div>}
-              {media?.video && !isPackedAlphaVideoName(media.video.name) && <label className="grid gap-1 text-sm">
-                {t("ar.media.background")}
-                <select className="rounded-md border border-stone-500/60 bg-transparent p-2" value={media.mode} onChange={e=>setSelection({...media,mode:e.target.value as VideoBackground})}>
-                  <option value="auto">{t("ar.media.auto")}</option><option value="black">{t("ar.media.black")}</option><option value="keep">{t("ar.media.keep")}</option>
-                </select>
-                <span className="text-xs">{t("ar.media.backgroundHint")}</span>
-              </label>}
+              <p className="text-xs leading-5 text-muted-foreground">{t("ar.media.backgroundHint")}</p>
             </div>
             {progress && <p role="status" className="text-sm">{progress}</p>}
           </fieldset>

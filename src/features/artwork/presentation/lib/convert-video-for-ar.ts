@@ -1,4 +1,3 @@
-import type { VideoBackground } from "@/features/artwork/domain/video-background";
 import {
   conversionChunkCount,
   validateOriginalVideo,
@@ -60,7 +59,6 @@ export async function convertVideoForAr(
   original: File,
   authHeaders: AuthHeaders,
   onProgress: (message: string) => void,
-  background: VideoBackground = "auto",
 ): Promise<File> {
   if (/\.alpha\.mp4$/i.test(original.name)) throw new Error("Packed AR MP4 must be 6 MB or smaller. Select the original source to convert again.");
   const validationError = validateOriginalVideo(original);
@@ -69,7 +67,7 @@ export async function convertVideoForAr(
   const init = await request("init", "/api/videos/convert?stage=init", {
     method: "POST",
     headers: { ...authHeaders, "content-type": "application/json" },
-    body: JSON.stringify({ size: original.size, background }),
+    body: JSON.stringify({ size: original.size }),
   });
 
   const session = (await init.json()) as { id: string; chunkSize: number };
@@ -94,11 +92,11 @@ export async function convertVideoForAr(
       );
     }
 
-    onProgress("Converting your video to transparent AR MP4…");
+    onProgress("Preparing your video for AR playback…");
     const completed = await request("finish",
       `/api/videos/convert?stage=finish&id=${encodeURIComponent(session.id)}`,
       { method: "POST", headers: authHeaders },
-      () => onProgress("Converting your video to transparent AR MP4…"),
+      () => onProgress("Preparing your video for AR playback…"),
     );
     const blob = await completed.blob();
     if (!blob.size || blob.size > 6 * 1024 * 1024) {
