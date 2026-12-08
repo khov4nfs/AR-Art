@@ -62,7 +62,8 @@ async function specs() {
   for (const file of RUNTIME_FILES) {
     const entry = runtime.files?.find(item => item.path === "/dist/" + file);
     if (!entry || !/^sha256-[A-Za-z0-9+/=]+$/.test(entry.integrity ?? "") || !entry.size) throw new Error("Missing npm integrity for " + file);
-    result.push({ file: "runtime/" + file, url: npm + file, size: entry.size,
+    result.push({ file: "runtime/" + file, url: npm + file,
+      mirrors: ["https://cdn.jsdelivr.net/npm/@huggingface/transformers@" + TRANSFORMERS_VERSION + "/dist/" + file], size: entry.size,
       sha256: Buffer.from(entry.integrity.slice(7), "base64").toString("hex") });
   }
   for (const [id, revision, modelFiles] of [[MODEL_ID, MODEL_REVISION, MODEL_FILES], [SEGMENT_MODEL_ID, SEGMENT_MODEL_REVISION, SEGMENT_MODEL_FILES]]) {
@@ -84,7 +85,7 @@ async function specs() {
 }
 
 function verifyBytes(bytes, spec) {
-  if (bytes.length !== spec.size) throw new Error("Size mismatch: " + spec.file);
+  if (bytes.length !== spec.size) throw new Error("Size mismatch: " + spec.file + " (expected " + spec.size + ", received " + bytes.length + " bytes)");
   const hash = createHash("sha256").update(bytes).digest("hex");
   if (spec.sha256 && hash !== spec.sha256) throw new Error("SHA-256 mismatch: " + spec.file);
   if (!spec.sha256) {
@@ -94,6 +95,28 @@ function verifyBytes(bytes, spec) {
   if (spec.file.endsWith(".wasm") && bytes.subarray(0, 4).toString("hex") !== "0061736d") throw new Error("Invalid WebAssembly binary");
   if (spec.file.endsWith(".json")) JSON.parse(bytes.toString("utf8"));
   return { size: bytes.length, sha256: hash };
+}
+
+// A CDN can return a truncated or stale response with HTTP 200. Retry the
+// integrity check as well as the HTTP request, using a second versioned CDN.
+async function downloadVerified(spec) {
+  const urls = [spec.url, ...(spec.mirrors ?? [])];
+  let last;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    for (const url of urls) {
+      try {
+        const candidate = new URL(url);
+        if (attempt > 0) candidate.searchParams.set("ar_retry", randomUUID());
+        const bytes = await request(candidate.toString());
+        return { bytes, entry: verifyBytes(bytes, spec) };
+      } catch (error) {
+        last = error;
+        console.warn("[ar-assets] " + spec.file + " attempt " + (attempt + 1) + " from " + new URL(url).hostname + ": " + error.message);
+      }
+    }
+    if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+  }
+  throw last;
 }
 
 async function atomicWrite(path, bytes) {
@@ -113,8 +136,8 @@ async function prepare(dir) {
     try { files[spec.file] = verifyBytes(await readFile(path), spec); }
     catch {
       console.log("[ar-assets] Downloading " + spec.file);
-      const bytes = await request(spec.url);
-      files[spec.file] = verifyBytes(bytes, spec);
+      const { bytes, entry } = await downloadVerified(spec);
+      files[spec.file] = entry;
       await atomicWrite(path, bytes);
     }
   }
