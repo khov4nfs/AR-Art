@@ -199,9 +199,10 @@ export function ArtworkCreateForm({
     // Process each reference sequentially to avoid concurrent mobile WASM workers.
     void (async () => {
       const prepared: PreparedReference[] = [];
-      const kept: File[] = [];
+      const kept: Array<{ reference: File; image: File; imageHash: string }> = [];
       const removed: Array<{ name: string; product?: string }> = [];
       const hashes = new Set<string>();
+      // Check all image identities before starting any expensive segmentation.
       for (const reference of trackingReferences) {
         const cached = preparedCache.current.get(reference);
         const image = cached?.image ?? await extractImageTarget(reference);
@@ -219,7 +220,16 @@ export function ArtworkCreateForm({
           removed.push({ name: reference.name, product: validation.duplicateTitle ?? "" });
           continue;
         }
-        kept.push(reference);
+        kept.push({ reference, image, imageHash: hash });
+      }
+      if (!active) return;
+      if (removed.length) {
+        setDuplicateNotices(previous => [...previous, ...removed]);
+        setTrackingReferences(kept.map(item => item.reference));
+        return;
+      }
+      for (const { reference, image, imageHash } of kept) {
+        const cached = preparedCache.current.get(reference);
         if (cached) {
           prepared.push(cached);
           continue;
@@ -229,18 +239,11 @@ export function ArtworkCreateForm({
           ["image/png", "image/webp"].includes(reference.type) ? reference : image;
         const isolated = await segmentForeground(source, abort.signal);
         if (!active) return;
-        const result = { image, foreground: isolated, imageHash: hash };
+        const result = { image, foreground: isolated, imageHash };
         preparedCache.current.set(reference, result);
         prepared.push(result);
       }
-      if (!active) return;
-      if (removed.length) {
-        setDuplicateNotices(previous => [...previous, ...removed]);
-        setTrackingReferences(kept);
-        // The next pass reuses prepared images and promotes the first surviving view.
-        return;
-      }
-      if (!prepared.length) return;
+      if (!active || !prepared.length) return;
       setAdditionalTargets(prepared.slice(1));
       setForeground(prepared[0].foreground);
       setSegmenting(false);
