@@ -84,6 +84,7 @@ export interface SingleArExperienceConfig {
   targetUrl: string;
   targetIndex: number;
   targetImageUrl?: string;
+  additionalTargetImageUrls?: string[];
   overlay: ArOverlay;
 }
 

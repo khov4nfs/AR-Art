@@ -16,3 +16,22 @@ export function selectScannerArtworks<T extends Pick<
     return true;
   });
 }
+
+/** Keep one primary view per product before filling remaining slots with extra angles. */
+export function selectScannerReferences<T extends { targetImageUrl?: string; additionalTargetImageUrls?: readonly string[] }>(
+  artworks: readonly T[], limit = UNIVERSAL_SCANNER_MAX_TARGETS,
+): Array<{ artwork: T; index: number; targetImageUrl: string }> {
+  const result: Array<{ artwork: T; index: number; targetImageUrl: string }> = [];
+  const seen = new Set<string>();
+  const groups = artworks.map(artwork => [artwork.targetImageUrl, ...(artwork.additionalTargetImageUrls ?? [])]);
+  for (let view = 0; view < Math.max(0, ...groups.map(group => group.length)); view++) {
+    for (let index = 0; index < artworks.length && result.length < limit; index++) {
+      const url = groups[index][view];
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      result.push({ artwork: artworks[index], index, targetImageUrl: url });
+    }
+    if (result.length >= limit) break;
+  }
+  return result;
+}

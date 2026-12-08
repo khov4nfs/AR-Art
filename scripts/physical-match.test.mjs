@@ -33,6 +33,8 @@ test("identical catalog matches are rejected rather than choosing a random produ
   const reference = { index: 7, rect, patches };
   assert.equal(choosePhysicalMatch([reference], frame)?.index, 7);
   assert.equal(choosePhysicalMatch([reference, { ...reference, index: 8 }], frame), null);
+  assert.equal(choosePhysicalMatch([reference, { ...reference }], frame)?.index, 7);
+  assert.equal(choosePhysicalMatch([reference, { ...reference }, { ...reference, index: 8 }], frame), null);
 });
 
 test("debug reports the matching gate without changing recognition", () => {

@@ -24,6 +24,7 @@ export default async function PublishedArPage({
         targetUrl: artwork.targetFileUrl,
         targetIndex: 0,
         targetImageUrl: artwork.targetImageUrl,
+        additionalTargetImageUrls: (artwork.arConfig.additionalTargets ?? []).map(reference => artwork.arAssetUrls[reference.imagePath]).filter(Boolean),
         overlay: buildArtworkOverlay(artwork),
       }}
       artwork={{
