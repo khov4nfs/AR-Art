@@ -118,6 +118,8 @@ export function ArtworkCreateForm({
   const pendingUpload = useRef<{ values: ArtworkCreateFormValues; session: ArtworkUploadSession; foreground: File; additionalTargets: PreparedReference[]; uploadsComplete: boolean } | null>(null);
   const [submitIntent, setSubmitIntent] = useState<"draft" | "publish" | null>(null);
   const [targetError, setTargetError] = useState<string | null>(null);
+  const [duplicateNotices, setDuplicateNotices] = useState<Array<{ name: string; product?: string }>>([]);
+  const preparedCache = useRef(new WeakMap<File, PreparedReference>());
   const [trackingReferences, setTrackingReferences] = useState<File[]>([]);
   const trackingReference = trackingReferences[0] ?? null;
   const [additionalTargets, setAdditionalTargets] = useState<PreparedReference[]>([]);
@@ -197,25 +199,48 @@ export function ArtworkCreateForm({
     // Process each reference sequentially to avoid concurrent mobile WASM workers.
     void (async () => {
       const prepared: PreparedReference[] = [];
+      const kept: File[] = [];
+      const removed: Array<{ name: string; product?: string }> = [];
       const hashes = new Set<string>();
       for (const reference of trackingReferences) {
-        const image = await extractImageTarget(reference);
+        const cached = preparedCache.current.get(reference);
+        const image = cached?.image ?? await extractImageTarget(reference);
         if (!active) return;
-        const hash = await computeBrowserFileSha256(image);
-        if (!hash) throw new Error("Unable to hash the scan image.");
-        if (hashes.has(hash)) throw new Error("Each scan image must be distinct: " + reference.name);
+        const hash = cached?.imageHash ?? await computeBrowserFileSha256(image);
+        if (!active) return;
+        if (hashes.has(hash)) {
+          removed.push({ name: reference.name });
+          continue;
+        }
         hashes.add(hash);
-        const validation = await validateTargetImageUniqueness(hash);
+        const validation = await validateTargetImageUniqueness(hash, pendingUpload.current?.session.artworkId);
         if (!active) return;
-        if (!validation.unique && validation.error) throw new Error(validation.error);
+        if (!validation.unique) {
+          removed.push({ name: reference.name, product: validation.duplicateTitle ?? "" });
+          continue;
+        }
+        kept.push(reference);
+        if (cached) {
+          prepared.push(cached);
+          continue;
+        }
         setSegmenting(true);
         const source = /\.(png|webp)$/i.test(reference.name) ||
           ["image/png", "image/webp"].includes(reference.type) ? reference : image;
         const isolated = await segmentForeground(source, abort.signal);
         if (!active) return;
-        prepared.push({ image, foreground: isolated, imageHash: hash });
+        const result = { image, foreground: isolated, imageHash: hash };
+        preparedCache.current.set(reference, result);
+        prepared.push(result);
       }
-      if (!active || !prepared.length) return;
+      if (!active) return;
+      if (removed.length) {
+        setDuplicateNotices(previous => [...previous, ...removed]);
+        setTrackingReferences(kept);
+        // The next pass reuses prepared images and promotes the first surviving view.
+        return;
+      }
+      if (!prepared.length) return;
       setAdditionalTargets(prepared.slice(1));
       setForeground(prepared[0].foreground);
       setSegmenting(false);
@@ -327,12 +352,23 @@ export function ArtworkCreateForm({
           layer.depth === values.spatialLayers[i].depth && layer.scale === values.spatialLayers[i].scale &&
           layer.animation === values.spatialLayers[i].animation && layer.blendMode === values.spatialLayers[i].blendMode);
       let pending = same ? prior : null;
+      // Repeat server validation on every Save/Publish, including an upload retry.
+      // Only the exact pending draft may be excluded from the uniqueness check.
+      const targetHash = await computeBrowserFileSha256(values.targetImage);
+      const submitHashes = [targetHash, ...additionalTargets.map(reference => reference.imageHash)];
+      if (new Set(submitHashes).size !== submitHashes.length) throw new Error("Each scan image must be distinct.");
+      for (let index = 0; index < submitHashes.length; index++) {
+        const validation = await validateTargetImageUniqueness(submitHashes[index], pending?.session.artworkId, true);
+        if (!validation.unique) {
+          const name = trackingReferences[index]?.name ?? String(index + 1);
+          throw new Error((language === "vi" ? "Ảnh đã có trong sản phẩm khác: " : "Image already used by another product: ") + name + (validation.duplicateTitle ? " (" + validation.duplicateTitle + ")" : ""));
+        }
+      }
       if (!pending) {
         if (!foreground || additionalTargets.length !== trackingReferences.length - 1) throw new Error("Object segmentation is not ready.");
         const targetAspectRatio = await readImageAspectRatio(values.targetImage);
         const layerAspectRatios = await Promise.all(values.spatialLayers.map((layer) => readVideoAspectRatio(layer.file)));
         setStage("ar.create.workflowUploadPrep");
-        const targetHash = await computeBrowserFileSha256(values.targetImage);
         const session = await createSession(values, targetAspectRatio, layerAspectRatios, targetHash);
         if ((session.uploads.additionalTargets ?? []).length !== additionalTargets.length || session.uploads.targetMind || !session.uploads.foreground) throw new Error("Server does not support object recognition uploads. Update the server and reload.");
         pending = { values, session, foreground, additionalTargets, uploadsComplete: false };
@@ -463,6 +499,7 @@ export function ArtworkCreateForm({
     const selected = Array.from(files ?? []);
     if (!selected.length) return;
     const next = [...trackingReferences, ...selected];
+    setDuplicateNotices([]);
     if (next.length > EVERIE_MAX_TRACKING_IMAGES) {
       setTargetError(language === "vi" ? "Chọn tối đa 6 ảnh để quét." : "Choose up to 6 scan images.");
       return;
@@ -638,7 +675,7 @@ export function ArtworkCreateForm({
                     <span className="mt-1 block text-xs text-white/50">{language === "vi" ? "1–6 ảnh cùng sản phẩm · ảnh đầu là ảnh chính" : "1–6 views of the same product · first image is the cover"}</span>
                     {!adminLayout && (<span className="mt-1 block text-xs leading-5 text-white/40">{t("ar.create.imageHint")}</span>)}
                   </span>
-                  <input type="file" multiple disabled={isSubmitting || converting} accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.png,.jpg,.jpeg,.webp,.heic,.heif" aria-label={t("ar.create.imageAria")} className="sr-only"
+                  <input type="file" multiple disabled={isSubmitting || converting || targetPreparing} accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.png,.jpg,.jpeg,.webp,.heic,.heif" aria-label={t("ar.create.imageAria")} className="sr-only"
                     onChange={(event) => { selectTrackingImage(event.currentTarget.files); event.currentTarget.value = ""; }} />
                 </label>
                 ) : null}
@@ -648,11 +685,17 @@ export function ArtworkCreateForm({
                       <p className="truncate text-sm text-white/75">{reference.name}</p>
                       <p className="mt-1 text-xs text-white/35">{formatMb(reference.size)} · {index === 0 ? (language === "vi" ? "Ảnh chính" : "Cover") : (language === "vi" ? "Góc " : "View ") + (index + 1)}</p>
                     </div>
-                    <button type="button" disabled={isSubmitting || converting} aria-label={t("ar.create.removeFile", { file: reference.name })}
+                    <button type="button" disabled={isSubmitting || converting || targetPreparing} aria-label={t("ar.create.removeFile", { file: reference.name })}
                       onClick={() => { setTrackingReferences(current => current.filter((_, i) => i !== index)); setTargetError(null); setSubmitAttempted(false); clearErrors(["targetImage"]); setValue("targetImage", undefined as unknown as File, { shouldValidate: false }); }}
                       className="p-2 text-white/35 transition hover:text-rose-200"><Trash2 className="size-4" /></button>
                   </div>
                 ))}
+                {duplicateNotices.length ? (
+                  <div role="status" className="space-y-1 rounded-md border border-amber-200/20 bg-amber-200/5 p-3 text-xs text-amber-100/85">
+                    <p className="font-medium">{language === "vi" ? "Đã tự loại ảnh trùng:" : "Duplicate images removed:"}</p>
+                    {duplicateNotices.map((notice, index) => <p key={index + ":" + notice.name} className="break-all">{notice.name} — {notice.product !== undefined ? (language === "vi" ? "Đã có trong sản phẩm khác" : "Already used by another product") + (notice.product ? " (" + notice.product + ")" : "") : (language === "vi" ? "Trùng ảnh trong form" : "Duplicate in this form")}</p>)}
+                  </div>
+                ) : null}
                 {targetPreparing ? <p role="status" className="text-xs text-amber-200/75">{segmenting ? t("ar.create.segmentingObject") : t("ar.create.preparingTarget")}</p> : null}
                 {foregroundPreview && trackingReference ? <div className="space-y-2"><p className="text-xs font-medium text-amber-100/75">{t("ar.create.foregroundPreview")}</p>{/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={foregroundPreview} alt={t("ar.create.foregroundPreview")} className="mx-auto max-h-48 w-auto rounded-lg bg-[repeating-conic-gradient(#e4e4e7_0%_25%,#fafafa_0%_50%)] bg-[length:16px_16px] object-contain" /></div> : null}
