@@ -25,6 +25,7 @@ export class UpdateStudioArtwork {
         );
       }
       await this.storage.assertAssetsExist(existing);
+      if (await this.repository.findDuplicateTargetForArtwork(existing)) throw new Error("This target image is already used by another AR artwork.");
     }
 
     const artwork = await this.repository.updateForOwner(id, existing.ownerId, input);

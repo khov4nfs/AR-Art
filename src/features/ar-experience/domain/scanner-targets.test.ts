@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { selectScannerArtworks, UNIVERSAL_SCANNER_MAX_TARGETS } from "./scanner-targets.ts";
+import { selectScannerReferences, selectScannerArtworks, UNIVERSAL_SCANNER_MAX_TARGETS } from "./scanner-targets.ts";
 
 function item(id: string, path = id, status: "published" | "draft" = "published") {
   return { id, status, targetImagePath: path, targetImageUrl: "https://assets.test/" + path, targetFileUrl: "https://assets.test/" + path + ".mind" };
@@ -25,4 +25,13 @@ test("scanner ignores missing image assets and permits an empty catalog", () => 
 
 test("scanner accepts new object targets with no legacy MindAR file", () => {
   assert.equal(selectScannerArtworks([{ ...item("object"), targetFileUrl: "" }]).length, 1);
+});
+
+
+test("multi-angle references preserve product index and primary-first mobile budget", () => {
+  const a = { targetImageUrl: "a1", additionalTargetImageUrls: ["a2", "a3", "a4"] };
+  const b = { targetImageUrl: "b1", additionalTargetImageUrls: ["b2", "b3", "b4"] };
+  assert.deepEqual(selectScannerReferences([a,b]).map(x => [x.index,x.targetImageUrl]), [[0,"a1"],[1,"b1"],[0,"a2"],[1,"b2"],[0,"a3"],[1,"b3"]]);
+  assert.deepEqual(selectScannerReferences([a]).map(x => x.index), [0,0,0,0]);
+  assert.deepEqual(selectScannerReferences([a,b], 2).map(x => x.targetImageUrl), ["a1","b1"]);
 });

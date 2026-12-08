@@ -72,7 +72,7 @@ async function packedVideoAspect(file:string){
     return w/2/h;
   }catch(error){if(error instanceof MediaError)throw error;return fail("Cannot verify prepared video on the server.",422);}
 }
-const assets=(a:Artwork)=>new Set([a.targetImagePath,a.targetFilePath,a.arConfig.foregroundPath,a.overlayPath,...(a.arConfig.layers??[]).map(l=>l.assetPath)].filter((p):p is string=>Boolean(p)));
+const assets=(a:Artwork)=>new Set([a.targetImagePath,a.targetFilePath,a.arConfig.foregroundPath,a.overlayPath,...(a.arConfig.additionalTargets??[]).flatMap(r=>[r.imagePath,r.foregroundPath]),...(a.arConfig.layers??[]).map(l=>l.assetPath)].filter((p):p is string=>Boolean(p)));
 export async function PATCH(request:Request,context:{params:Promise<{id:string}>}){
   let directory:string|undefined;
   let committed=false;
@@ -127,8 +127,16 @@ export async function PATCH(request:Request,context:{params:Promise<{id:string}>
       if(targetInfo){
         for(const other of data.artworks){
           if(other.id===id)continue;
-          if((other.targetImageHash??await computeArMediaSha256(other.targetImagePath))===targetInfo.hash)
-            fail("This target image is already used by another AR artwork.",409);
+          for(const reference of [{imagePath:other.targetImagePath,imageHash:other.targetImageHash},...(other.arConfig.additionalTargets??[])]){
+            if((await computeArMediaSha256(reference.imagePath)??reference.imageHash)===targetInfo.hash)
+              fail("This target image is already used by another AR artwork.",409);
+          }
+        }
+      }
+      if(targetInfo){
+        for(const reference of current.arConfig.additionalTargets??[]){
+          if((await computeArMediaSha256(reference.imagePath)??reference.imageHash)===targetInfo.hash)
+            fail("Each scan image must be distinct.",409);
         }
       }
       const next=applyMediaRevision(current,{target:targetInfo,video:videoInfo});

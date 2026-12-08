@@ -28,7 +28,7 @@ function createMockRepository(initialArtworks: Artwork[] = []): ArtworkRepositor
       return artworks.find((a) => a.slug === slug && a.status === "published") ?? null;
     },
     async findDuplicateTargetImage(targetHash: string, excludeId?: string): Promise<Artwork | null> {
-      return artworks.find((a) => (!excludeId || a.id !== excludeId) && a.targetImageHash === targetHash) ?? null;
+      return artworks.find((a) => (!excludeId || a.id !== excludeId) && (a.targetImageHash === targetHash || a.arConfig.additionalTargets?.some(r => r.imageHash === targetHash))) ?? null;
     },
     async findDuplicateTargetForArtwork(artwork: Artwork): Promise<Artwork | null> {
       const hash = artwork.targetImageHash;
@@ -213,4 +213,18 @@ test("new object-only upload requires foreground but no MindAR file; legacy clie
   assert.equal((await repository.findById(session.artworkId))?.targetFilePath,"");
   const legacy = await useCase.execute(input);
   assert.match(legacy.uploads.targetMind?.path ?? "", /target\.mind$/);
+});
+
+
+test("additional angles reserve image and foreground uploads on one artwork", async () => {
+  const repository = createMockRepository();
+  const useCase = new CreateArtworkUploadSession(repository, createMockStorage(), "test-bucket");
+  const input = { ownerId:"owner",title:"Object",artistName:"Artist",description:"",targetImageExtension:"png" as const,targetAspectRatio:1,targetImageHash:"a".repeat(64),arMode:"spatial_layers" as const,spatialLayers:[],trackingEngine:"object" as const,hasForeground:true };
+  const session = await useCase.execute({...input,additionalTargets:[{imageHash:"b".repeat(64)},{imageHash:"c".repeat(64)}]});
+  assert.equal((await repository.listAll()).length, 1);
+  assert.equal(session.uploads.additionalTargets?.length, 2);
+  assert.match(session.uploads.additionalTargets?.[0].foreground.path ?? "", /references\/2\/foreground\.png$/);
+  assert.equal((await repository.findById(session.artworkId))?.arConfig.additionalTargets?.[1].imageHash,"c".repeat(64));
+  await assert.rejects(useCase.execute({...input,targetImageHash:"d".repeat(64),additionalTargets:[{imageHash:"d".repeat(64)}]}), /distinct/);
+  await assert.rejects(useCase.execute({...input,targetImageHash:"d".repeat(64),additionalTargets:[{imageHash:"b".repeat(64)}]}), /unique scan image/);
 });
