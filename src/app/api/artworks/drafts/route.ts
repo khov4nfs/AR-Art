@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import {
   EVERIE_MAX_SPATIAL_LAYERS,
+  EVERIE_MAX_TRACKING_IMAGES,
   EVERIE_MAX_SPATIAL_MODELS,
   EVERIE_MAX_SPATIAL_VIDEOS,
   type ArtworkArAssetType,
@@ -91,6 +92,22 @@ export async function POST(request: Request) {
       }
     }
 
+    const rawTargets = body.additionalTargets ?? [];
+    if (!Array.isArray(rawTargets) || rawTargets.length >= EVERIE_MAX_TRACKING_IMAGES ||
+        (rawTargets.length > 0 && (body.trackingEngine !== "object" || body.hasForeground !== true ||
+          !targetImageHash || !/^[a-f0-9]{64}$/.test(targetImageHash)))) {
+      return NextResponse.json({ error: "Choose at most six object tracking images." }, { status: 400 });
+    }
+    const additionalTargets: Array<{ imageHash: string }> = [];
+    const hashes = new Set([targetImageHash]);
+    for (const raw of rawTargets) {
+      const hash = raw && typeof raw === "object" ? (raw as Record<string, unknown>).imageHash : null;
+      if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash) || hashes.has(hash)) {
+        return NextResponse.json({ error: "Each scan image must be distinct." }, { status: 400 });
+      }
+      hashes.add(hash);
+      additionalTargets.push({ imageHash: hash });
+    }
     const rawLayers = Array.isArray(body.spatialLayers) ? body.spatialLayers : [];
     if (rawLayers.length > EVERIE_MAX_SPATIAL_LAYERS) {
       return NextResponse.json(
@@ -165,7 +182,7 @@ export async function POST(request: Request) {
       if (creationFlow === "image-video" &&
           (spatialLayers.length !== 1 || spatialLayers[0]?.assetType !== "video" || !spatialLayers[0]?.fitToTarget)) {
         return NextResponse.json(
-          { error: "Publish requires one artwork image and one aligned animation video." },
+          { error: "Publish requires at least one artwork image and one aligned animation video." },
           { status: 400 },
         );
       }
@@ -187,6 +204,7 @@ export async function POST(request: Request) {
       description,
       targetImageExtension: targetImageExtension as "jpg" | "jpeg" | "png" | "webp" | "heic" | "heif",
       targetImageHash,
+      additionalTargets,
       hasForeground: body.hasForeground === true,
       trackingEngine: body.trackingEngine === "object" ? "object" : undefined,
       targetAspectRatio,

@@ -37,34 +37,24 @@ export class LocalArtworkRepository implements ArtworkRepository {
     const data = await readArData();
     for (const artwork of data.artworks) {
       if (excludeId && artwork.id === excludeId) continue;
-      // Compare by stored hash if available
-      if (artwork.targetImageHash && artwork.targetImageHash === targetHash) {
-        return artwork;
-      }
-      // Or compute on the fly from the stored target image file
-      const fileHash = await computeArMediaSha256(artwork.targetImagePath);
-      if (fileHash && fileHash === targetHash) {
-        // Cache the computed hash
-        artwork.targetImageHash = fileHash;
-        return artwork;
+      for (const reference of [{ imagePath: artwork.targetImagePath, imageHash: artwork.targetImageHash }, ...(artwork.arConfig.additionalTargets ?? [])]) {
+        const hash = await computeArMediaSha256(reference.imagePath) ?? reference.imageHash;
+        if (hash === targetHash) return artwork;
       }
     }
     return null;
   }
   async findDuplicateTargetForArtwork(artwork: Artwork): Promise<Artwork | null> {
-    let targetHash = artwork.targetImageHash;
-    if (!targetHash) {
-      targetHash = await computeArMediaSha256(artwork.targetImagePath);
-      if (targetHash) {
-        artwork.targetImageHash = targetHash;
-        await updateArData(data => {
-          const item = data.artworks.find(x => x.id === artwork.id);
-          if (item) item.targetImageHash = targetHash;
-        });
-      }
+    const seen = new Set<string>();
+    for (const reference of [{ imagePath: artwork.targetImagePath, imageHash: artwork.targetImageHash }, ...(artwork.arConfig.additionalTargets ?? [])]) {
+      const hash = await computeArMediaSha256(reference.imagePath) ?? reference.imageHash;
+      if (!hash) continue;
+      if (seen.has(hash)) return artwork;
+      seen.add(hash);
+      const duplicate = await this.findDuplicateTargetImage(hash, artwork.id);
+      if (duplicate) return duplicate;
     }
-    if (!targetHash) return null;
-    return this.findDuplicateTargetImage(targetHash, artwork.id);
+    return null;
   }
   async listPublished(): Promise<Artwork[]> {
     return (await readArData()).artworks.filter(x => x.status === "published")
