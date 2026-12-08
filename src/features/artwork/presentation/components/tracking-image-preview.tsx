@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef } from "react";
 import { ImageIcon, LoaderCircle, X, ZoomIn } from "lucide-react";
 
 export function TrackingImagePreview({ file, name, language, processing }: {
@@ -9,20 +9,30 @@ export function TrackingImagePreview({ file, name, language, processing }: {
   language: "vi" | "en";
   processing: boolean;
 }) {
-  const [url, setUrl] = useState<string | null>(null);
+  const thumbnailRef = useRef<HTMLImageElement>(null);
+  const enlargedRef = useRef<HTMLImageElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
-    if (!file) { setUrl(null); return; }
+    if (!file) return;
+    // Blob URLs are browser resources. Synchronize the mounted images directly
+    // without a second React render or creating a URL during render.
+    const thumbnail = thumbnailRef.current;
+    const enlarged = enlargedRef.current;
     const next = URL.createObjectURL(file);
-    setUrl(next);
-    return () => URL.revokeObjectURL(next);
+    if (thumbnail) thumbnail.src = next;
+    if (enlarged) enlarged.src = next;
+    return () => {
+      thumbnail?.removeAttribute("src");
+      enlarged?.removeAttribute("src");
+      URL.revokeObjectURL(next);
+    };
   }, [file]);
 
   const title = language === "vi" ? "Ảnh đã tách nền" : "Processed scan image";
   const closeLabel = language === "vi" ? "Đóng ảnh xem trước" : "Close image preview";
   const checker = "bg-[repeating-conic-gradient(#e4e4e7_0%_25%,#fafafa_0%_50%)] bg-[length:12px_12px]";
-  if (!url) return (
+  if (!file) return (
     <div className="flex size-14 shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/5 text-white/40" aria-hidden="true">
       {processing ? <LoaderCircle className="size-5 animate-spin" /> : <ImageIcon className="size-5" />}
     </div>
@@ -33,7 +43,7 @@ export function TrackingImagePreview({ file, name, language, processing }: {
         onClick={() => { if (!dialogRef.current?.open) dialogRef.current?.showModal(); }}
         className={"group relative size-14 shrink-0 cursor-zoom-in overflow-hidden rounded-md border border-white/15 focus-visible:outline-2 focus-visible:outline-amber-200 " + checker}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={url} alt={name} className="size-full object-contain" />
+        <img ref={thumbnailRef} alt={name} className="size-full object-contain" />
         <span className="absolute bottom-0 right-0 rounded-tl bg-black/60 p-0.5 text-white"><ZoomIn className="size-3" aria-hidden="true" /></span>
       </button>
       <dialog ref={dialogRef} aria-labelledby={titleId}
@@ -51,7 +61,7 @@ export function TrackingImagePreview({ file, name, language, processing }: {
           </div>
           <div className={"flex items-center justify-center overflow-hidden rounded-md " + checker}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={url} alt={name} className="max-h-[52dvh] w-full object-contain" />
+            <img ref={enlargedRef} alt={name} className="max-h-[52dvh] w-full object-contain" />
           </div>
         </div>
       </dialog>
