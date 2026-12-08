@@ -8,7 +8,8 @@ export async function computeBrowserFileSha256(file: Blob): Promise<string> {
 export async function validateTargetImageUniqueness(
   hash: string,
   excludeId?: string,
-): Promise<{ unique: boolean; error?: string }> {
+  strict = false,
+): Promise<{ unique: boolean; error?: string; duplicateTitle?: string }> {
   try {
     const response = await fetch("/api/artworks/validate-target", {
       method: "POST",
@@ -17,20 +18,23 @@ export async function validateTargetImageUniqueness(
     });
 
     if (response.status === 409) {
-      const data = (await response.json()) as { error?: string };
+      const data = (await response.json()) as { error?: string; duplicateTitle?: string };
       return {
         unique: false,
+        duplicateTitle: data.duplicateTitle,
         error: data.error || "This target image is already used by another AR artwork. Each AR product requires a unique scan image.",
       };
     }
 
     if (!response.ok) {
+      if (strict) throw new Error("Unable to validate scan images (HTTP " + response.status + "). Please try again.");
       // Non-blocking on network/server errors during initial preview check
       return { unique: true };
     }
 
     return { unique: true };
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return { unique: true };
   }
 }
