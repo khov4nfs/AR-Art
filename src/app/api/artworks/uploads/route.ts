@@ -6,6 +6,7 @@ import { LocalArtworkRepository } from "@/features/artwork/infrastructure/local/
 import { arMediaDiskPath, isArtworkUploadPath, verifyArUploadToken } from "@/features/artwork/infrastructure/local/local-artwork-storage";
 import { arMediaMimeType, matchesArMediaHeader } from "@/features/artwork/infrastructure/local/ar-media-path";
 import { ARTWORK_UPLOAD_MAX_FILE_SIZE } from "@/features/artwork/domain/artwork-create-form-schema";
+import { computeSha256 } from "@/features/artwork/infrastructure/local/target-hash";
 import { clientIp, rateLimit } from "@/lib/server/security";
 
 export const runtime = "nodejs";
@@ -42,7 +43,8 @@ export async function POST(request: Request) {
     if (!verifyArUploadToken(mediaPath, token)) return NextResponse.json({ error: "Invalid or expired upload authorization." }, { status: 403 });
 
     const artworkId = mediaPath.split("/")[0];
-    const artwork = await new LocalArtworkRepository().findById(artworkId);
+    const repository = new LocalArtworkRepository();
+    const artwork = await repository.findById(artworkId);
     if (!artwork || artwork.ownerId !== user.id || artwork.status !== "draft" || !isArtworkUploadPath(artwork, mediaPath)) {
       return NextResponse.json({ error: "Artwork upload is not authorized." }, { status: 403 });
     }
@@ -56,6 +58,17 @@ export async function POST(request: Request) {
     if (!bytes) return NextResponse.json({ error: "Upload must be smaller than 6 MB." }, { status: 413 });
     if (!matchesArMediaHeader(mediaPath, bytes)) return NextResponse.json({ error: "Invalid media file header." }, { status: 415 });
 
+    // Verify actual uploaded image bytes, not only the client's declared hash.
+    const reference = [{ imagePath: artwork.targetImagePath, imageHash: artwork.targetImageHash }, ...(artwork.arConfig.additionalTargets ?? [])].find(item => item.imagePath === mediaPath);
+    if (reference) {
+      const hash = computeSha256(bytes);
+      if (reference.imageHash && hash !== reference.imageHash) {
+        return NextResponse.json({ error: "Scan image does not match its declared SHA-256." }, { status: 409 });
+      }
+      if (await repository.findDuplicateTargetImage(hash, artwork.id)) {
+        return NextResponse.json({ error: "This target image is already used by another AR artwork. Each AR product requires a unique scan image." }, { status: 409 });
+      }
+    }
     const destination = arMediaDiskPath(mediaPath);
     await fs.mkdir(path.dirname(destination), { recursive: true });
     // Exclusive creation prevents a stale/replayed request from replacing assets.

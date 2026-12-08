@@ -18,7 +18,8 @@ export async function POST(request: Request) {
     }
 
     const repository = new LocalArtworkRepository();
-    const duplicate = await repository.findDuplicateTargetImage(hash, excludeId);
+    const excluded = excludeId ? await repository.findById(excludeId) : null;
+    const duplicate = await repository.findDuplicateTargetImage(hash, excluded?.ownerId === user.id ? excluded.id : undefined);
 
     if (duplicate) {
       return NextResponse.json({

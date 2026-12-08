@@ -221,6 +221,6 @@ export async function POST(request: Request) {
     return NextResponse.json(session, { status: 201 });
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : "Unable to create artwork.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: /unique scan image|scan image must be distinct/i.test(message) ? 409 : 500 });
   }
 }

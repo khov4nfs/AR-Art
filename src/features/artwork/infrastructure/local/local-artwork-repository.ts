@@ -3,6 +3,27 @@ import type { Artwork, CreateArtworkDraftInput, UpdateArtworkInput } from "@/fea
 import { readArData, updateArData, type StoredArtwork } from "./ar-data";
 import { computeArMediaSha256 } from "./target-hash";
 
+const duplicateMessage = "This target image is already used by another AR artwork. Each AR product requires a unique scan image.";
+
+function references(artwork: Artwork) {
+  return [{ imagePath: artwork.targetImagePath, imageHash: artwork.targetImageHash }, ...(artwork.arConfig.additionalTargets ?? [])];
+}
+
+async function referenceHashes(artwork: Artwork) {
+  return Promise.all(references(artwork).map(async reference => await computeArMediaSha256(reference.imagePath) ?? reference.imageHash));
+}
+
+async function duplicateInRegistry(artwork: Artwork, others: readonly Artwork[]): Promise<Artwork | null> {
+  const hashes = (await referenceHashes(artwork)).filter((hash): hash is string => Boolean(hash));
+  const unique = new Set(hashes);
+  if (unique.size !== hashes.length) return artwork;
+  for (const other of others) {
+    if (other.id === artwork.id) continue;
+    if ((await referenceHashes(other)).some(hash => hash && unique.has(hash))) return other;
+  }
+  return null;
+}
+
 export class LocalArtworkRepository implements ArtworkRepository {
   async createDraft(input: CreateArtworkDraftInput): Promise<Artwork> {
     const now = new Date().toISOString();
@@ -16,9 +37,10 @@ export class LocalArtworkRepository implements ArtworkRepository {
       overlayAspectRatio: input.overlayAspectRatio, arMode: input.arMode, arConfig: input.arConfig,
       createdAt: now, publishedAt: null, viewCount: 0,
     };
-    return updateArData(data => {
+    return updateArData(async data => {
       if (data.artworks.some(x => x.id === input.id || x.slug === input.slug))
         throw new Error("Artwork ID or slug already exists.");
+      if (await duplicateInRegistry(artwork, data.artworks)) throw new Error(duplicateMessage);
       data.artworks.push(artwork);
       return artwork;
     });
@@ -45,16 +67,7 @@ export class LocalArtworkRepository implements ArtworkRepository {
     return null;
   }
   async findDuplicateTargetForArtwork(artwork: Artwork): Promise<Artwork | null> {
-    const seen = new Set<string>();
-    for (const reference of [{ imagePath: artwork.targetImagePath, imageHash: artwork.targetImageHash }, ...(artwork.arConfig.additionalTargets ?? [])]) {
-      const hash = await computeArMediaSha256(reference.imagePath) ?? reference.imageHash;
-      if (!hash) continue;
-      if (seen.has(hash)) return artwork;
-      seen.add(hash);
-      const duplicate = await this.findDuplicateTargetImage(hash, artwork.id);
-      if (duplicate) return duplicate;
-    }
-    return null;
+    return duplicateInRegistry(artwork, (await readArData()).artworks);
   }
   async listPublished(): Promise<Artwork[]> {
     return (await readArData()).artworks.filter(x => x.status === "published")
@@ -69,9 +82,10 @@ export class LocalArtworkRepository implements ArtworkRepository {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
   async updateForOwner(id: string, ownerId: string | null, input: UpdateArtworkInput): Promise<Artwork | null> {
-    return updateArData(data => {
+    return updateArData(async data => {
       const current = data.artworks.find(x => x.id === id && x.ownerId === ownerId);
       if (!current) return null;
+      if (input.status === "published" && current.status !== "published" && await duplicateInRegistry(current, data.artworks)) throw new Error(duplicateMessage);
       current.title = input.title.trim(); current.artistName = input.artistName.trim();
       current.description = input.description.trim();
       current.publishedAt = input.status === "published" ? (current.publishedAt ?? new Date().toISOString()) : null;
@@ -94,10 +108,11 @@ export class LocalArtworkRepository implements ArtworkRepository {
     return (await readArData()).artworks.filter(x => x.status === "published").length;
   }
   async markPublished(id: string): Promise<Artwork> {
-    return updateArData(data => {
+    return updateArData(async data => {
       const current = data.artworks.find(x => x.id === id);
       if (!current) throw new Error("Artwork draft not found.");
       if (current.status !== "published") {
+        if (await duplicateInRegistry(current, data.artworks)) throw new Error(duplicateMessage);
         current.status = "published"; current.publishedAt = new Date().toISOString();
       }
       return structuredClone(current);
