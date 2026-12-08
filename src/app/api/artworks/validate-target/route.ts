@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isAdminRole } from "@/lib/adminSession";
 import { LocalArtworkRepository } from "@/features/artwork/infrastructure/local/local-artwork-repository";
 import { getRequestUser } from "@/features/auth/infrastructure/local/request-user";
 
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
 
     const repository = new LocalArtworkRepository();
     const excluded = excludeId ? await repository.findById(excludeId) : null;
-    const duplicate = await repository.findDuplicateTargetImage(hash, excluded?.ownerId === user.id ? excluded.id : undefined);
+    const duplicate = await repository.findDuplicateTargetImage(hash, excluded && (excluded.ownerId === user.id || isAdminRole(user.role)) ? excluded.id : undefined);
 
     if (duplicate) {
       return NextResponse.json({
