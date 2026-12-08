@@ -31,6 +31,7 @@ export function verifyArUploadToken(mediaPath: string, token: string): boolean {
 function artworkPaths(artwork: Artwork): string[] {
   return [
     artwork.targetImagePath,
+    ...(artwork.arConfig.additionalTargets ?? []).flatMap(reference => [reference.imagePath, reference.foregroundPath]),
     ...(artwork.targetFilePath ? [artwork.targetFilePath] : []),
     ...(artwork.arConfig.foregroundPath ? [artwork.arConfig.foregroundPath] : []),
     ...(artwork.overlayPath ? [artwork.overlayPath] : []),

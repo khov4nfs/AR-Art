@@ -20,7 +20,7 @@ async function upload(slot: SignedUploadSlot, body: File | Blob, contentType: st
 
 export async function uploadArtworkAssets(
   session: ArtworkUploadSession,
-  input: { targetImage: File; targetMind?: Blob; foreground?: File; overlay?: File; spatialLayers: File[] },
+  input: { targetImage: File; additionalTargets?: Array<{ image: File; foreground: File }>; targetMind?: Blob; foreground?: File; overlay?: File; spatialLayers: File[] },
   onStep: (step: number) => void,
 ) {
   let step = 1;
@@ -39,6 +39,15 @@ export async function uploadArtworkAssets(
     await upload(session.uploads.foreground, input.foreground, "image/png");
   }
 
+  const extraSlots = session.uploads.additionalTargets ?? [];
+  const extraFiles = input.additionalTargets ?? [];
+  if (extraSlots.length !== extraFiles.length) throw new Error("Scan image upload plan no longer matches the selected files.");
+  for (let i = 0; i < extraSlots.length; i++) {
+    onStep(++step);
+    await upload(extraSlots[i].image, extraFiles[i].image, "image/png");
+    onStep(++step);
+    await upload(extraSlots[i].foreground, extraFiles[i].foreground, "image/png");
+  }
   if (session.uploads.overlay) {
     if (!input.overlay) throw new Error("AR motion video is missing.");
     onStep(++step);

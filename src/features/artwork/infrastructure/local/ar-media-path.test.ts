@@ -33,3 +33,13 @@ test("allows versioned media without allowing arbitrary new paths",()=>{
   assert.equal(validArMediaPath(rev+"../target.png"),false);
   assert.equal(validArMediaPath(id+"/revisions/short/target.png"),false);
 });
+
+
+test("accepts only the five additional object reference directories", () => {
+  for (let i=2;i<=6;i++) {
+    assert.ok(validArMediaPath(id + "/references/" + i + "/target.png"));
+    assert.ok(validArMediaPath(id + "/references/" + i + "/foreground.png"));
+  }
+  for (const file of ["references/1/target.png","references/7/target.png","references/2/evil.png","references/2/../target.png"])
+    assert.equal(validArMediaPath(id + "/" + file), false);
+});

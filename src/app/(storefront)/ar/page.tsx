@@ -16,6 +16,7 @@ export default async function ArPage() {
     artistName: artwork.artistName,
     ownerId: artwork.ownerId,
     targetImageUrl: artwork.targetImageUrl,
+    additionalTargetImageUrls: (artwork.arConfig.additionalTargets ?? []).map(reference => artwork.arAssetUrls[reference.imagePath]).filter(Boolean),
     overlay: buildArtworkOverlay(artwork),
   }));
 

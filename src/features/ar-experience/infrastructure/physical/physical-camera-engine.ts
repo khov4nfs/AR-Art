@@ -15,7 +15,8 @@ export class PhysicalCameraEngine implements ArEngine {
 
   async start(container: HTMLElement, config: ArExperienceConfig, callbacks: ArExperienceCallbacks) {
     const targets = "targets" in config ? config.targets :
-      [{ index: config.targetIndex, overlay: config.overlay, targetImageUrl: config.targetImageUrl }];
+      [config.targetImageUrl, ...(config.additionalTargetImageUrls ?? [])]
+        .filter(Boolean).map(targetImageUrl => ({ index: config.targetIndex, overlay: config.overlay, targetImageUrl }));
     const video = document.createElement("video");
     const canvas = document.createElement("canvas");
     this.video = video;

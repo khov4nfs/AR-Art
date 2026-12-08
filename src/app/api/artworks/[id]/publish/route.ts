@@ -24,6 +24,6 @@ export async function POST(
     });
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : "Unable to publish artwork.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: /unique scan image/i.test(message) ? 409 : 500 });
   }
 }

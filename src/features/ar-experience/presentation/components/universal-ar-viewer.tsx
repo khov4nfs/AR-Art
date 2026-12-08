@@ -8,6 +8,7 @@ import { BackLink } from "@/components/atoms/back-link";
 import { ArLanguageSwitcher } from "@/components/everie-ar/ar-language-switcher";
 import { useLanguage } from "@/context/LanguageContext";
 import { Button } from "@/components/atoms/button";
+import { selectScannerReferences } from "@/features/ar-experience/domain/scanner-targets";
 import type { ArOverlay } from "@/features/ar-experience/domain/ar-experience";
 import { useArExperience } from "@/features/ar-experience/presentation/hooks/use-ar-experience";
 import { collectArtwork, getCurrentCollectionUser } from "@/features/collection/infrastructure/local/collection-repository";
@@ -19,6 +20,7 @@ type ScannerArtwork = {
   artistName: string;
   ownerId: string | null;
   targetImageUrl: string;
+  additionalTargetImageUrls?: string[];
   overlay: ArOverlay;
 };
 
@@ -73,7 +75,7 @@ export function UniversalArViewer({ artworks }: { artworks: ScannerArtwork[] }) 
 
   const config = useMemo(() => ({
     targetUrl: "",
-    targets: artworks.map((artwork, index) => ({ index, overlay: artwork.overlay, targetImageUrl: artwork.targetImageUrl })),
+    targets: selectScannerReferences(artworks).map(({ artwork, index, targetImageUrl }) => ({ index, overlay: artwork.overlay, targetImageUrl })),
   }), [artworks]);
 
   const {

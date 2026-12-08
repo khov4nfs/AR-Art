@@ -36,6 +36,7 @@ export interface CreateUploadSessionInput {
   targetImageExtension: "jpg" | "jpeg" | "png" | "webp" | "heic" | "heif";
   targetAspectRatio: number;
   targetImageHash?: string | null;
+  additionalTargets?: Array<{ imageHash: string }>;
   hasForeground?: boolean;
   trackingEngine?: "object";
   arMode: ArtworkArMode;
@@ -69,6 +70,18 @@ export class CreateArtworkUploadSession {
       }
     }
 
+    const additional = input.additionalTargets ?? [];
+    if (additional.length > 5 || (additional.length && (input.trackingEngine !== "object" || !input.hasForeground || !input.targetImageHash))) {
+      throw new Error("Choose at most six object tracking images.");
+    }
+    const hashes = new Set([input.targetImageHash]);
+    for (const reference of additional) {
+      if (!/^[a-f0-9]{64}$/.test(reference.imageHash) || hashes.has(reference.imageHash))
+        throw new Error("Each scan image must be distinct.");
+      hashes.add(reference.imageHash);
+      if (await this.repository.findDuplicateTargetImage(reference.imageHash))
+        throw new Error("This target image is already used by another AR artwork. Each AR product requires a unique scan image.");
+    }
     const id = crypto.randomUUID();
     const suffix = id.slice(0, 8);
     const baseSlug = slugify(input.title) || "artwork";
@@ -89,7 +102,13 @@ export class CreateArtworkUploadSession {
       return { layerId, assetPath, input: layer };
     });
 
+    const additionalTargets = additional.map((reference, index) => ({
+      imagePath: `${id}/references/${index + 2}/target.png`,
+      foregroundPath: `${id}/references/${index + 2}/foreground.png`,
+      imageHash: reference.imageHash,
+    }));
     const arConfig = {
+      ...(additionalTargets.length ? { additionalTargets } : {}),
       targetAspectRatio: input.targetAspectRatio,
       ...(foregroundPath ? { foregroundPath } : {}),
       ...(input.arMode === "motion_extract"
@@ -159,12 +178,17 @@ export class CreateArtworkUploadSession {
     ]);
 
     const foreground = foregroundPath ? await this.storage.createSignedUpload(foregroundPath) : undefined;
+    const additionalSlots = await Promise.all(additionalTargets.map(async (reference) => ({
+      image: await this.storage.createSignedUpload(reference.imagePath),
+      foreground: await this.storage.createSignedUpload(reference.foregroundPath),
+    })));
     return {
       artworkId: id,
       slug,
       bucket: this.bucket,
       uploads: {
         targetImage,
+        ...(additionalSlots.length ? { additionalTargets: additionalSlots } : {}),
         ...(targetMind ? { targetMind } : {}),
         ...(foreground ? { foreground } : {}),
         ...(overlay ? { overlay } : {}),

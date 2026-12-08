@@ -28,12 +28,16 @@ function createMockRepository(initialArtworks: Artwork[] = []): ArtworkRepositor
       return artworks.find((a) => a.slug === slug && a.status === "published") ?? null;
     },
     async findDuplicateTargetImage(targetHash: string, excludeId?: string): Promise<Artwork | null> {
-      return artworks.find((a) => (!excludeId || a.id !== excludeId) && a.targetImageHash === targetHash) ?? null;
+      return artworks.find((a) => (!excludeId || a.id !== excludeId) && (a.targetImageHash === targetHash || a.arConfig.additionalTargets?.some(r => r.imageHash === targetHash))) ?? null;
     },
     async findDuplicateTargetForArtwork(artwork: Artwork): Promise<Artwork | null> {
-      const hash = artwork.targetImageHash;
-      if (!hash) return null;
-      return artworks.find((a) => a.id !== artwork.id && a.targetImageHash === hash) ?? null;
+      const hashes = [artwork.targetImageHash, ...(artwork.arConfig.additionalTargets ?? []).map(r => r.imageHash)].filter((hash): hash is string => Boolean(hash));
+      if (new Set(hashes).size !== hashes.length) return artwork;
+      for (const hash of hashes) {
+        const duplicate = await this.findDuplicateTargetImage(hash, artwork.id);
+        if (duplicate) return duplicate;
+      }
+      return null;
     },
     async listPublished(): Promise<Artwork[]> {
       return artworks.filter((a) => a.status === "published");
@@ -213,4 +217,35 @@ test("new object-only upload requires foreground but no MindAR file; legacy clie
   assert.equal((await repository.findById(session.artworkId))?.targetFilePath,"");
   const legacy = await useCase.execute(input);
   assert.match(legacy.uploads.targetMind?.path ?? "", /target\.mind$/);
+});
+
+
+test("additional angles reserve image and foreground uploads on one artwork", async () => {
+  const repository = createMockRepository();
+  const useCase = new CreateArtworkUploadSession(repository, createMockStorage(), "test-bucket");
+  const input = { ownerId:"owner",title:"Object",artistName:"Artist",description:"",targetImageExtension:"png" as const,targetAspectRatio:1,targetImageHash:"a".repeat(64),arMode:"spatial_layers" as const,spatialLayers:[],trackingEngine:"object" as const,hasForeground:true };
+  const session = await useCase.execute({...input,additionalTargets:[{imageHash:"b".repeat(64)},{imageHash:"c".repeat(64)}]});
+  assert.equal((await repository.listAll()).length, 1);
+  assert.equal(session.uploads.additionalTargets?.length, 2);
+  assert.match(session.uploads.additionalTargets?.[0].foreground.path ?? "", /references\/2\/foreground\.png$/);
+  assert.equal((await repository.findById(session.artworkId))?.arConfig.additionalTargets?.[1].imageHash,"c".repeat(64));
+  await assert.rejects(useCase.execute({...input,targetImageHash:"d".repeat(64),additionalTargets:[{imageHash:"d".repeat(64)}]}), /distinct/);
+  await assert.rejects(useCase.execute({...input,targetImageHash:"d".repeat(64),additionalTargets:[{imageHash:"b".repeat(64)}]}), /unique scan image/);
+});
+
+test("publish rejects an additional view matching a previously saved product, even when covers differ", async () => {
+  const repository = createMockRepository();
+  const storage = createMockStorage();
+  const create = new CreateArtworkUploadSession(repository, storage, "test");
+  const input = { ownerId:"owner",title:"Object",artistName:"Artist",description:"",targetImageExtension:"png" as const,targetAspectRatio:1,arMode:"spatial_layers" as const,spatialLayers:[],trackingEngine:"object" as const,hasForeground:true };
+  const first = await create.execute({...input,targetImageHash:"a".repeat(64),additionalTargets:[{imageHash:"b".repeat(64)}]});
+  await new PublishArtwork(repository, storage).execute(first.artworkId, "owner");
+  const second = await create.execute({...input,targetImageHash:"c".repeat(64),additionalTargets:[{imageHash:"d".repeat(64)}]});
+  const draft = await repository.findById(second.artworkId);
+  assert.ok(draft);
+  draft.arConfig.additionalTargets![0].imageHash = "b".repeat(64);
+  await assert.rejects(new PublishArtwork(repository, storage).execute(second.artworkId, "owner"), /unique scan image/);
+  assert.equal(draft.status, "draft");
+  draft.arConfig.additionalTargets![0].imageHash = "c".repeat(64);
+  await assert.rejects(new PublishArtwork(repository, storage).execute(second.artworkId, "owner"), /unique scan image/);
 });

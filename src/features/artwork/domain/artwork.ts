@@ -1,4 +1,5 @@
 export const EVERIE_MVP_MAX_PRODUCTS = 10;
+export const EVERIE_MAX_TRACKING_IMAGES = 6;
 export const EVERIE_MAX_SPATIAL_LAYERS = 12;
 export const EVERIE_MAX_SPATIAL_VIDEOS = 2;
 export const EVERIE_MAX_SPATIAL_MODELS = 1;
@@ -35,7 +36,14 @@ export interface ArtworkSpatialLayerConfig {
   count?: number;
 }
 
+export interface ArtworkTrackingReference {
+  imagePath: string;
+  foregroundPath: string;
+  imageHash: string;
+}
+
 export interface ArtworkArConfig {
+  additionalTargets?: ArtworkTrackingReference[];
   foregroundPath?: string;
   targetAspectRatio?: number;
   thresholdLow?: number;
@@ -120,6 +128,7 @@ export interface ArtworkUploadSession {
   bucket: string;
   uploads: {
     targetImage: SignedUploadSlot;
+    additionalTargets?: Array<{ image: SignedUploadSlot; foreground: SignedUploadSlot }>;
     targetMind?: SignedUploadSlot;
     foreground?: SignedUploadSlot;
     overlay?: SignedUploadSlot;

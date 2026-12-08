@@ -224,7 +224,8 @@ export function choosePhysicalMatch(references, frame, diagnostics = {}) {
   diagnostics.bestScore = matches[0]?.score ?? 0;
   if (!matches.length || matches[0].score < 0.43) { diagnostics.reason = matches.length ? "low_score" : "no_geometric_match"; return null; }
   // Never choose a product where two catalog entries match almost equally.
-  if (matches[1] && matches[0].score - matches[1].score < 0.075) { diagnostics.reason = "ambiguous_catalog"; return null; }
+  const competingProduct = matches.find(match => match.index !== matches[0].index);
+  if (competingProduct && matches[0].score - competingProduct.score < 0.075) { diagnostics.reason = "ambiguous_catalog"; return null; }
   diagnostics.reason = "matched";
   return matches[0];
 }
