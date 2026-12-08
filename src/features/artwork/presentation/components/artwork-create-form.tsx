@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
 import QRCode from "qrcode";
 import {
@@ -31,6 +31,7 @@ import {
 } from "@/features/artwork/domain/artwork-create-form-schema";
 import { isPackedAlphaVideoName, validateOriginalVideo, videoNeedsConversion } from "@/features/artwork/domain/original-video";
 import { convertVideoForAr } from "@/features/artwork/presentation/lib/convert-video-for-ar";
+import { TrackingImagePreview } from "@/features/artwork/presentation/components/tracking-image-preview";
 import { ArCompositionPreview } from "@/features/artwork/presentation/components/ar-composition-preview";
 import { segmentForeground } from "@/features/artwork/presentation/lib/segment-foreground";
 import { extractImageTarget } from "@/features/artwork/presentation/lib/extract-image-target";
@@ -40,6 +41,7 @@ import { readVideoAspectRatio } from "@/features/artwork/presentation/lib/read-v
 import { uploadArtworkAssets } from "@/features/artwork/presentation/lib/upload-artwork-assets";
 
 type PreparedReference = { image: File; foreground: File; imageHash: string };
+type ReferenceJob = { file: File; previous: Array<[File, PreparedReference]> };
 
 type PublishResult = {
   status: "draft" | "published";
@@ -117,21 +119,22 @@ export function ArtworkCreateForm({
   // Keep the exact object reference and draft within this form after a failed upload.
   const pendingUpload = useRef<{ values: ArtworkCreateFormValues; session: ArtworkUploadSession; foreground: File; additionalTargets: PreparedReference[]; uploadsComplete: boolean } | null>(null);
   const [submitIntent, setSubmitIntent] = useState<"draft" | "publish" | null>(null);
-  const [targetError, setTargetError] = useState<string | null>(null);
+  const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   const [duplicateNotices, setDuplicateNotices] = useState<Array<{ name: string; product?: string }>>([]);
-  const preparedCache = useRef(new WeakMap<File, PreparedReference>());
   const [trackingReferences, setTrackingReferences] = useState<File[]>([]);
-  const trackingReference = trackingReferences[0] ?? null;
-  const [additionalTargets, setAdditionalTargets] = useState<PreparedReference[]>([]);
-  const [foreground, setForeground] = useState<File | null>(null);
-  const [foregroundPreview, setForegroundPreview] = useState<string | null>(null);
+  const selectedReferences = useRef<File[]>([]);
+  const [readyReferences, setReadyReferences] = useState(() => new Map<File, PreparedReference>());
+  const [failedReferences, setFailedReferences] = useState(() => new Map<File, string>());
+  const [referenceJob, setReferenceJob] = useState<ReferenceJob | null>(null);
   const [segmenting, setSegmenting] = useState(false);
-  useEffect(() => {
-    if (!foreground) { setForegroundPreview(null); return; }
-    const url = URL.createObjectURL(foreground);
-    setForegroundPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [foreground]);
+  const trackingReference = trackingReferences[0] ?? null;
+  const primary = trackingReference ? readyReferences.get(trackingReference) : undefined;
+  const foreground = primary?.foreground ?? null;
+  const allReferencesReady = trackingReferences.length > 0 && trackingReferences.every(file => readyReferences.has(file));
+  const additionalTargets = useMemo(() => trackingReferences.slice(1)
+    .map(file => readyReferences.get(file))
+    .filter((item): item is PreparedReference => item !== undefined), [trackingReferences, readyReferences]);
+  const targetError = trackingReferences.map(file => failedReferences.get(file)).find(Boolean) ?? null;
   const [conversionError, setConversionError] = useState<string | null>(null);
   const [conversionMessage, setConversionMessage] = useState<string | null>(null);
   const [converting, setConverting] = useState(false);
@@ -170,92 +173,70 @@ export function ArtworkCreateForm({
   const spatialLayers = useWatch({ control, name: "spatialLayers" }) ?? [];
 
   const firstVideo = spatialLayers[0]?.file;
-  const canExtractTarget = Boolean(
-    trackingReference &&
-    (
-      ["image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"].includes(trackingReference.type) ||
-      /\.(heic|heif|png|jpe?g|webp)$/i.test(trackingReference.name)
-    ) &&
-    trackingReference.size > 0 &&
-    trackingReference.size <= 25 * 1024 * 1024
-  );
-  const targetPreparing = canExtractTarget && !targetImage && !targetError;
+  const targetPreparing = trackingReferences.some(file => !readyReferences.has(file) && !failedReferences.has(file))
+    || (allReferencesReady && targetImage !== primary?.image);
   const detailsReady = Boolean(title?.trim() && artistName?.trim());
-  const arReady = Boolean(firstVideo && trackingReference && targetImage && !targetPreparing && !targetError);
+  const arReady = Boolean(firstVideo && allReferencesReady && targetImage && !targetPreparing && !targetError);
   const publishReady = detailsReady && arReady;
   const canSubmit = !isSubmitting && !targetPreparing && !converting && !targetError;
 
+  // Keep the form's primary image in sync only when the entire selection is ready.
   useEffect(() => {
+    setValue("targetImage", allReferencesReady && primary ? primary.image : undefined as unknown as File, { shouldDirty: true, shouldValidate: false });
+  }, [allReferencesReady, primary, setValue]);
+
+  // Selecting another file never cancels or restarts the current job. The next
+  // unprocessed file is picked after the current one finishes; only one SAM worker runs.
+  useEffect(() => {
+    if (referenceJob) return;
+    const file = trackingReferences.find(item => !readyReferences.has(item) && !failedReferences.has(item));
+    if (file) setReferenceJob({ file, previous: [...readyReferences] });
+  }, [trackingReferences, readyReferences, failedReferences, referenceJob]);
+
+  useEffect(() => {
+    if (!referenceJob) return;
+    const { file, previous } = referenceJob;
     let active = true;
     const abort = new AbortController();
-    setForeground(null);
-    setAdditionalTargets([]);
-    setSegmenting(false);
-    setValue("targetImage", undefined as unknown as File, { shouldValidate: false });
-    if (!canExtractTarget || !trackingReference) {
-      return () => { active = false; };
-    }
-
-    // Process each reference sequentially to avoid concurrent mobile WASM workers.
+    const isSelected = () => active && selectedReferences.current.includes(file);
+    const discardDuplicate = (product?: string) => {
+      if (!isSelected()) return;
+      setDuplicateNotices(notices => [...notices, { name: file.name, product }]);
+      const next = selectedReferences.current.filter(item => item !== file);
+      selectedReferences.current = next;
+      setTrackingReferences(next);
+    };
     void (async () => {
-      const prepared: PreparedReference[] = [];
-      const kept: Array<{ reference: File; image: File; imageHash: string }> = [];
-      const removed: Array<{ name: string; product?: string }> = [];
-      const hashes = new Set<string>();
-      // Check all image identities before starting any expensive segmentation.
-      for (const reference of trackingReferences) {
-        const cached = preparedCache.current.get(reference);
-        const image = cached?.image ?? await extractImageTarget(reference);
-        if (!active) return;
-        const hash = cached?.imageHash ?? await computeBrowserFileSha256(image);
-        if (!active) return;
-        if (hashes.has(hash)) {
-          removed.push({ name: reference.name });
-          continue;
-        }
-        hashes.add(hash);
-        const validation = await validateTargetImageUniqueness(hash, pendingUpload.current?.session.artworkId);
-        if (!active) return;
-        if (!validation.unique) {
-          removed.push({ name: reference.name, product: validation.duplicateTitle ?? "" });
-          continue;
-        }
-        kept.push({ reference, image, imageHash: hash });
-      }
-      if (!active) return;
-      if (removed.length) {
-        setDuplicateNotices(previous => [...previous, ...removed]);
-        setTrackingReferences(kept.map(item => item.reference));
+      const image = await extractImageTarget(file);
+      if (!isSelected()) return;
+      const imageHash = await computeBrowserFileSha256(image);
+      if (!isSelected()) return;
+      if (previous.some(([other, prepared]) => selectedReferences.current.includes(other) && prepared.imageHash === imageHash)) {
+        discardDuplicate();
         return;
       }
-      for (const { reference, image, imageHash } of kept) {
-        const cached = preparedCache.current.get(reference);
-        if (cached) {
-          prepared.push(cached);
-          continue;
-        }
-        setSegmenting(true);
-        const source = /\.(png|webp)$/i.test(reference.name) ||
-          ["image/png", "image/webp"].includes(reference.type) ? reference : image;
-        const isolated = await segmentForeground(source, abort.signal);
-        if (!active) return;
-        const result = { image, foreground: isolated, imageHash };
-        preparedCache.current.set(reference, result);
-        prepared.push(result);
+      const validation = await validateTargetImageUniqueness(imageHash, pendingUpload.current?.session.artworkId);
+      if (!isSelected()) return;
+      if (!validation.unique) {
+        discardDuplicate(validation.duplicateTitle ?? "");
+        return;
       }
-      if (!active || !prepared.length) return;
-      setAdditionalTargets(prepared.slice(1));
-      setForeground(prepared[0].foreground);
+      setSegmenting(true);
+      const source = /\.(png|webp)$/i.test(file.name) ||
+        ["image/png", "image/webp"].includes(file.type) ? file : image;
+      const foreground = await segmentForeground(source, abort.signal);
+      if (!isSelected()) return;
+      setReadyReferences(current => new Map(current).set(file, { image, foreground, imageHash }));
+    })().catch((error: unknown) => {
+      if (!isSelected()) return;
+      setFailedReferences(current => new Map(current).set(file, error instanceof Error ? error.message : "Unable to prepare the artwork image for tracking."));
+    }).finally(() => {
+      if (!active) return;
       setSegmenting(false);
-      setValue("targetImage", prepared[0].image, { shouldDirty: true, shouldValidate: false });
-    })()
-      .catch((error: unknown) => {
-        if (!active) return;
-        setSegmenting(false);
-        setTargetError(error instanceof Error ? error.message : "Unable to prepare the artwork image for tracking.");
-      });
+      setReferenceJob(null);
+    });
     return () => { active = false; abort.abort(); };
-  }, [trackingReferences, trackingReference, canExtractTarget, setValue]);
+  }, [referenceJob]);
 
   // The server uses the shared HttpOnly EVERIE session cookie.
   async function getAuthHeaders() { return {}; }
@@ -501,21 +482,39 @@ export function ArtworkCreateForm({
   function selectTrackingImage(files: FileList | null) {
     const selected = Array.from(files ?? []);
     if (!selected.length) return;
-    const next = [...trackingReferences, ...selected];
-    setDuplicateNotices([]);
+    const next = [...selectedReferences.current, ...selected];
+    setSelectionNotice(null);
     if (next.length > EVERIE_MAX_TRACKING_IMAGES) {
-      setTargetError(language === "vi" ? "Chọn tối đa 6 ảnh để quét." : "Choose up to 6 scan images.");
+      setSelectionNotice(language === "vi" ? "Chọn tối đa 6 ảnh để quét." : "Choose up to 6 scan images.");
       return;
     }
     if (next.some(file => !(/\.(heic|heif|png|jpe?g|webp)$/i.test(file.name) || ["image/png","image/jpeg","image/webp","image/heic","image/heif"].includes(file.type)) || file.size <= 0 || file.size > 25 * 1024 * 1024)) {
-      setTargetError(language === "vi" ? "Mỗi ảnh phải đúng định dạng và không quá 25 MB." : "Each image must have a supported format and be no larger than 25 MB.");
+      setSelectionNotice(language === "vi" ? "Mỗi ảnh phải đúng định dạng và không quá 25 MB." : "Each image must have a supported format and be no larger than 25 MB.");
       return;
     }
-    setTargetError(null);
     setSubmitAttempted(false);
     clearErrors(["targetImage"]);
-    setValue("targetImage", undefined as unknown as File, { shouldValidate: false });
+    selectedReferences.current = next;
     setTrackingReferences(next);
+  }
+
+  function removeTrackingReference(file: File) {
+    const next = selectedReferences.current.filter(item => item !== file);
+    selectedReferences.current = next;
+    setTrackingReferences(next);
+    setReadyReferences(current => {
+      const updated = new Map(current);
+      updated.delete(file);
+      return updated;
+    });
+    setFailedReferences(current => {
+      const updated = new Map(current);
+      updated.delete(file);
+      return updated;
+    });
+    setSelectionNotice(null);
+    setSubmitAttempted(false);
+    clearErrors(["targetImage"]);
   }
 
   if (workflow.result) {
@@ -678,21 +677,29 @@ export function ArtworkCreateForm({
                     <span className="mt-1 block text-xs text-white/50">{language === "vi" ? "1–6 ảnh cùng sản phẩm · ảnh đầu là ảnh chính" : "1–6 views of the same product · first image is the cover"}</span>
                     {!adminLayout && (<span className="mt-1 block text-xs leading-5 text-white/40">{t("ar.create.imageHint")}</span>)}
                   </span>
-                  <input type="file" multiple disabled={isSubmitting || converting || targetPreparing} accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.png,.jpg,.jpeg,.webp,.heic,.heif" aria-label={t("ar.create.imageAria")} className="sr-only"
+                  <input type="file" multiple disabled={isSubmitting || converting} accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.png,.jpg,.jpeg,.webp,.heic,.heif" aria-label={t("ar.create.imageAria")} className="sr-only"
                     onChange={(event) => { selectTrackingImage(event.currentTarget.files); event.currentTarget.value = ""; }} />
                 </label>
                 ) : null}
-                {trackingReferences.map((reference, index) => (
-                  <div key={index + ":" + reference.name} className="flex items-center justify-between gap-3 border border-white/10 bg-[#09090d] p-4">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm text-white/75">{reference.name}</p>
-                      <p className="mt-1 text-xs text-white/35">{formatMb(reference.size)} · {index === 0 ? (language === "vi" ? "Ảnh chính" : "Cover") : (language === "vi" ? "Góc " : "View ") + (index + 1)}</p>
+                {trackingReferences.map((reference, index) => {
+                  const prepared = readyReferences.get(reference);
+                  const failed = failedReferences.has(reference);
+                  const processing = referenceJob?.file === reference;
+                  const status = prepared ? (language === "vi" ? "Đã xử lý" : "Ready") : failed ? (language === "vi" ? "Xử lý lỗi" : "Failed") : processing ? (language === "vi" ? "Đang xử lý" : "Processing") : (language === "vi" ? "Đang chờ" : "Queued");
+                  return (
+                    <div key={index + ":" + reference.name} className="flex items-center gap-3 border border-white/10 bg-[#09090d] p-3">
+                      <TrackingImagePreview file={prepared?.foreground} name={reference.name} language={language} processing={processing && !prepared} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm text-white/75">{reference.name}</p>
+                        <p className="mt-1 text-xs text-white/35">{formatMb(reference.size)} · {index === 0 ? (language === "vi" ? "Ảnh chính" : "Cover") : (language === "vi" ? "Góc " : "View ") + (index + 1)} · {status}</p>
+                      </div>
+                      <button type="button" disabled={isSubmitting || converting} aria-label={t("ar.create.removeFile", { file: reference.name })}
+                        onClick={() => removeTrackingReference(reference)}
+                        className="shrink-0 p-2 text-white/35 transition hover:text-rose-200"><Trash2 className="size-4" /></button>
                     </div>
-                    <button type="button" disabled={isSubmitting || converting || targetPreparing} aria-label={t("ar.create.removeFile", { file: reference.name })}
-                      onClick={() => { setTrackingReferences(current => current.filter((_, i) => i !== index)); setTargetError(null); setSubmitAttempted(false); clearErrors(["targetImage"]); setValue("targetImage", undefined as unknown as File, { shouldValidate: false }); }}
-                      className="p-2 text-white/35 transition hover:text-rose-200"><Trash2 className="size-4" /></button>
-                  </div>
-                ))}
+                  );
+                })}
+                {selectionNotice ? <p role="status" className="text-xs text-amber-200/75">{selectionNotice}</p> : null}
                 {duplicateNotices.length ? (
                   <div role="status" className="space-y-1 rounded-md border border-amber-200/20 bg-amber-200/5 p-3 text-xs text-amber-100/85">
                     <p className="font-medium">{language === "vi" ? "Đã tự loại ảnh trùng:" : "Duplicate images removed:"}</p>
@@ -700,8 +707,6 @@ export function ArtworkCreateForm({
                   </div>
                 ) : null}
                 {targetPreparing ? <p role="status" className="text-xs text-amber-200/75">{segmenting ? t("ar.create.segmentingObject") : t("ar.create.preparingTarget")}</p> : null}
-                {foregroundPreview && trackingReference ? <div className="space-y-2"><p className="text-xs font-medium text-amber-100/75">{t("ar.create.foregroundPreview")}</p>{/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={foregroundPreview} alt={t("ar.create.foregroundPreview")} className="mx-auto max-h-48 w-auto rounded-lg bg-[repeating-conic-gradient(#e4e4e7_0%_25%,#fafafa_0%_50%)] bg-[length:16px_16px] object-contain" /></div> : null}
                 {targetError ? <p role="alert" className="text-xs text-rose-200/80">{localizedArFormError(targetError, language, t, "ar.create.errorImage")}</p> : null}
                 {submitAttempted && errors.targetImage?.message && !targetPreparing && !targetError ?
                   <p role="alert" className="text-xs text-rose-200/80">{localizedArFormError(errors.targetImage.message, language, t, "ar.create.errorImage")}</p> : null}
