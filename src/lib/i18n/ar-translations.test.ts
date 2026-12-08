@@ -264,3 +264,27 @@ test("AR scanner has one engine and no physical/planar mode links", () => {
   assert.doesNotMatch(form, /compileMindTarget\(/);
   assert.match(form, /trackingEngine: "object"/);
 });
+
+test("AR reference picker and removal remain available during image preparation", () => {
+  const form = readFileSync(path.resolve(process.cwd(), "src/features/artwork/presentation/components/artwork-create-form.tsx"), "utf8");
+  assert.match(form, /<input type="file" multiple disabled=\{isSubmitting \|\| converting\}/);
+  assert.match(form, /<button type="button" disabled=\{isSubmitting \|\| converting\} aria-label=\{t\("ar.create.removeFile", \{ file: reference.name \}\)\}/);
+  assert.match(form, /if \(referenceJob\) return;/);
+  assert.match(form, /\}, \[referenceJob\]\);/);
+  assert.match(form, /setReadyReferences\(current => new Map\(current\)\.set\(file,/);
+  assert.match(form, /allReferencesReady && primary \? primary.image/);
+  assert.match(form, /const canSubmit = !isSubmitting && !targetPreparing && !converting && !targetError/);
+  assert.match(form, /validateTargetImageUniqueness\(submitHashes\[index\], pending\?\.session\.artworkId, true\)/);
+  assert.match(form, /<TrackingImagePreview file=\{prepared\?\.foreground\}/);
+});
+
+test("processed image preview uses a compact native dialog rather than a second full-screen form", () => {
+  const preview = readFileSync(path.resolve(process.cwd(), "src/features/artwork/presentation/components/tracking-image-preview.tsx"), "utf8");
+  assert.match(preview, /\.showModal\(\)/);
+  assert.match(preview, /size-14 shrink-0 cursor-zoom-in/);
+  assert.match(preview, /max-w-\[420px\]/);
+  assert.match(preview, /max-h-\[52dvh\]/);
+  assert.match(preview, /backdrop:bg-black\/25/);
+  assert.match(preview, /event\.stopPropagation\(\)/);
+  assert.match(preview, /URL\.revokeObjectURL\(next\)/);
+});
