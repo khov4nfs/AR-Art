@@ -287,4 +287,7 @@ test("processed image preview uses a compact native dialog rather than a second 
   assert.match(preview, /backdrop:bg-black\/25/);
   assert.match(preview, /event\.stopPropagation\(\)/);
   assert.match(preview, /URL\.revokeObjectURL\(next\)/);
+  assert.match(preview, /thumbnail\.src = next/);
+  assert.match(preview, /enlarged\.src = next/);
+  assert.doesNotMatch(preview, /setUrl\(/);
 });
