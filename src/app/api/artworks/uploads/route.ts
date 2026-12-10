@@ -35,8 +35,6 @@ export async function POST(request: Request) {
   try {
     const user = await getRequestUser(request);
     if (!user) return NextResponse.json({ error: "Sign in to EVERIE." }, { status: 401 });
-    const retryAfter = rateLimit("ar-upload:" + user.id + ":" + clientIp(request.headers), 120, 60 * 60 * 1000);
-    if (retryAfter) return NextResponse.json({ error: "Upload limit exceeded." }, { status: 429, headers: { "Retry-After": String(retryAfter) } });
 
     const mediaPath = request.headers.get("x-everie-ar-path") ?? "";
     const token = request.headers.get("x-everie-ar-upload-token") ?? "";
@@ -49,6 +47,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Artwork upload is not authorized." }, { status: 403 });
     }
 
+    // Scale the authenticated draft budget with its authorized assets instead of
+    // imposing a hidden 60-image ceiling. Keep a finite retry/abuse budget.
+    const assetCount = 4 + (artwork.arConfig.additionalTargets?.length ?? 0) * 2 + (artwork.arConfig.layers?.length ?? 0);
+    const retryAfter = rateLimit("ar-upload:" + user.id + ":" + clientIp(request.headers) + ":" + artworkId, Math.max(120, assetCount * 3), 60 * 60 * 1000);
+    if (retryAfter) return NextResponse.json({ error: "Upload limit exceeded." }, { status: 429, headers: { "Retry-After": String(retryAfter) } });
     const mime = arMediaMimeType(mediaPath);
     if (!mime || request.headers.get("content-type")?.split(";")[0] !== mime) {
       return NextResponse.json({ error: "Upload content type does not match its file." }, { status: 415 });

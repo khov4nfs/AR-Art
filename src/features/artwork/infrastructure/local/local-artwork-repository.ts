@@ -10,7 +10,10 @@ function references(artwork: Artwork) {
 }
 
 async function referenceHashes(artwork: Artwork) {
-  return Promise.all(references(artwork).map(async reference => await computeArMediaSha256(reference.imagePath) ?? reference.imageHash));
+  // Bound file reads even for large reference sets.
+  const hashes: Array<string | null | undefined> = [];
+  for (const reference of references(artwork)) hashes.push(await computeArMediaSha256(reference.imagePath) ?? reference.imageHash);
+  return hashes;
 }
 
 async function duplicateInRegistry(artwork: Artwork, others: readonly Artwork[]): Promise<Artwork | null> {

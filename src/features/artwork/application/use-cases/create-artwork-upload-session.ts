@@ -71,8 +71,8 @@ export class CreateArtworkUploadSession {
     }
 
     const additional = input.additionalTargets ?? [];
-    if (additional.length > 5 || (additional.length && (input.trackingEngine !== "object" || !input.hasForeground || !input.targetImageHash))) {
-      throw new Error("Choose at most six object tracking images.");
+    if (additional.length && (input.trackingEngine !== "object" || !input.hasForeground || !input.targetImageHash)) {
+      throw new Error("Additional scan images require object tracking, foreground masks and a primary image hash.");
     }
     const hashes = new Set([input.targetImageHash]);
     for (const reference of additional) {

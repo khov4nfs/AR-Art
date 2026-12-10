@@ -1,12 +1,11 @@
 import type { PublishedArtwork } from "@/features/artwork/domain/artwork";
 
-/** Keep phone tracking bounded and avoid competing identical image targets. */
-export const UNIVERSAL_SCANNER_MAX_TARGETS = 6;
+/** No fixed catalog/reference count limit; callers may explicitly select a subset. */
 
 export function selectScannerArtworks<T extends Pick<
   PublishedArtwork,
   "id" | "status" | "targetImagePath" | "targetImageUrl" | "targetFileUrl"
->>(artworks: readonly T[], limit = UNIVERSAL_SCANNER_MAX_TARGETS): T[] {
+>>(artworks: readonly T[], limit = Infinity): T[] {
   const unique = new Set<string>();
   return artworks.filter((artwork) => {
     if (unique.size >= limit || artwork.status !== "published") return false;
@@ -17,9 +16,9 @@ export function selectScannerArtworks<T extends Pick<
   });
 }
 
-/** Keep one primary view per product before filling remaining slots with extra angles. */
+/** Prioritize primary views, then include all additional angles by default. */
 export function selectScannerReferences<T extends { targetImageUrl?: string; additionalTargetImageUrls?: readonly string[] }>(
-  artworks: readonly T[], limit = UNIVERSAL_SCANNER_MAX_TARGETS,
+  artworks: readonly T[], limit = Infinity,
 ): Array<{ artwork: T; index: number; targetImageUrl: string }> {
   const result: Array<{ artwork: T; index: number; targetImageUrl: string }> = [];
   const seen = new Set<string>();
