@@ -36,3 +36,11 @@ test("multi-angle references preserve product index and primary-first ordering",
   assert.deepEqual(selectScannerReferences([a]).map(x => x.index), [0,0,0,0]);
   assert.deepEqual(selectScannerReferences([a,b], 2).map(x => x.targetImageUrl), ["a1","b1"]);
 });
+
+test("all 101 views remain selectable with the same product index", () => {
+  const product = { targetImageUrl: "cover", additionalTargetImageUrls: Array.from({length:100}, (_, i) => "angle-" + i) };
+  const refs = selectScannerReferences([product]);
+  assert.equal(refs.length, 101);
+  assert.equal(refs.at(-1)?.targetImageUrl, "angle-99");
+  assert.ok(refs.every(ref => ref.index === 0));
+});
