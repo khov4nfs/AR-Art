@@ -229,10 +229,8 @@ export class PhysicalObjectFallback {
     this.preparing ??= (async () => {
       this.debug.startup("reference_start");
       this.debug.set("state", "worker startup");
-      const prepared: Array<{ index: number; frame: Frame }> = [];
-      for (const target of this.targets.slice(0, 6)) {
-        if (this.disposed || this.failed) return;
-        if (!target.targetImageUrl) continue;
+      const decodeReference = async (target: Target, allowLegacy: boolean): Promise<Frame | null> => {
+        if (this.disposed || this.failed || !target.targetImageUrl) return null;
         try {
           const signal = this.segmentationAbort.signal;
           const maskUrl = new URL(target.targetImageUrl, window.location.origin);
@@ -244,14 +242,14 @@ export class PhysicalObjectFallback {
           let blob: Blob;
           if (response.ok && response.headers.get("content-type")?.includes("image/png")) {
             blob = await response.blob();
-          } else if (response.status === 404) {
+          } else if (response.status === 404 && allowLegacy) {
             this.debug.set("state", "segmenting legacy reference " + target.index);
             this.debug.startup("legacy_mask_cache");
             blob = await cachedLegacyForeground(originalBlob, signal, stage => this.debug.startup(stage));
           } else {
             throw new Error("Foreground request failed: HTTP " + response.status);
           }
-          if (this.disposed || this.failed) return;
+          if (this.disposed || this.failed) return null;
           this.debug.startup("reference_decode");
           const url = URL.createObjectURL(blob);
           const originalUrl = URL.createObjectURL(originalBlob);
@@ -284,17 +282,28 @@ export class PhysicalObjectFallback {
             originalImage.removeAttribute("src");
             maskCanvas.width = maskCanvas.height = 1;
           } finally { URL.revokeObjectURL(url); URL.revokeObjectURL(originalUrl); }
-          if (this.disposed || this.failed) return;
+          if (this.disposed || this.failed) return null;
           this.debug.set("state", "preparing isolated reference " + target.index);
-          prepared.push({ index: target.index, frame });
-        } catch (error) {
-          if (this.disposed || this.failed) return;
-          this.debug.set("reference " + target.index, error instanceof Error ? error.message : String(error));
-        }
 
+          return frame;
+        } catch (error) {
+          if (!this.disposed && !this.failed) this.debug.set("reference " + target.index, error instanceof Error ? error.message : String(error));
+          return null;
+        }
+      };
+      // Only primary views may need legacy SAM. Finish them before allocating
+      // DINO, then decode and transfer each additional view one at a time.
+      const primaryIndices = new Set<number>();
+      const prepared: Array<{ index: number; frame: Frame }> = [];
+      const additional: Target[] = [];
+      for (const target of this.targets) {
+        if (this.disposed || this.failed) return;
+        if (primaryIndices.has(target.index)) { additional.push(target); continue; }
+        primaryIndices.add(target.index);
+        const frame = await decodeReference(target, true);
+        if (frame) prepared.push({ index: target.index, frame });
       }
       if (this.disposed || this.failed) return;
-      if (!prepared.length) throw new Error("No isolated object references available.");
       // All one-shot SAM workers have terminated before allocating DINO.
       // Give the browser an event-loop turn before allocating the next WASM runtime.
       this.debug.startup("legacy_runtime_release");
@@ -317,11 +326,21 @@ export class PhysicalObjectFallback {
       };
       this.worker.onerror = event => this.fail(new Error(event.message || "Physical model worker failed to load"));
       let accepted = 0;
-      for (const { index, frame } of prepared) {
-        if (this.disposed || this.failed) return;
+      const register = async (index: number, frame: Frame) => {
         const reply = await this.send("reference", frame, index);
         this.debug.set("reference " + index, reply.diagnostics);
         if ((reply.diagnostics as { accepted?: boolean } | undefined)?.accepted) accepted++;
+      };
+      for (const { index, frame } of prepared) {
+        if (this.disposed || this.failed) return;
+        await register(index, frame);
+      }
+      prepared.length = 0;
+      for (const target of additional) {
+        if (this.disposed || this.failed) return;
+        const frame = await decodeReference(target, false);
+        if (this.disposed || this.failed) return;
+        if (frame) await register(target.index, frame);
       }
       if (!accepted) throw new Error("No usable foreground feature references.");
       this.debug.startup("references_ready");

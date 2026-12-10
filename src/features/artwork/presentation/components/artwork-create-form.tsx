@@ -24,7 +24,7 @@ import { ARTWORK_VIDEO_PLANE_DEPTH } from "@/features/ar-experience/domain/video
 import { Button } from "@/components/atoms/button";
 import { EverieBrand } from "@/components/atoms/everie-brand";
 import { Input } from "@/components/atoms/input";
-import { EVERIE_MAX_TRACKING_IMAGES, type ArtworkUploadSession } from "@/features/artwork/domain/artwork";
+import type { ArtworkUploadSession } from "@/features/artwork/domain/artwork";
 import {
   artworkCreateFormSchema,
   type ArtworkCreateFormValues,
@@ -484,10 +484,6 @@ export function ArtworkCreateForm({
     if (!selected.length) return;
     const next = [...selectedReferences.current, ...selected];
     setSelectionNotice(null);
-    if (next.length > EVERIE_MAX_TRACKING_IMAGES) {
-      setSelectionNotice(language === "vi" ? "Chọn tối đa 6 ảnh để quét." : "Choose up to 6 scan images.");
-      return;
-    }
     if (next.some(file => !(/\.(heic|heif|png|jpe?g|webp)$/i.test(file.name) || ["image/png","image/jpeg","image/webp","image/heic","image/heif"].includes(file.type)) || file.size <= 0 || file.size > 25 * 1024 * 1024)) {
       setSelectionNotice(language === "vi" ? "Mỗi ảnh phải đúng định dạng và không quá 25 MB." : "Each image must have a supported format and be no larger than 25 MB.");
       return;
@@ -668,19 +664,17 @@ export function ArtworkCreateForm({
 
             <div className={adminLayout ? "space-y-5" : "space-y-7"}>
               <div className="space-y-3">
-                <p className="text-[0.62rem] uppercase tracking-[0.19em] text-amber-100/65">{t("ar.create.imageRequired")}</p>
-                {trackingReferences.length < EVERIE_MAX_TRACKING_IMAGES ? (
+                <p className="text-[0.62rem] uppercase tracking-[0.19em] text-amber-100/65">{t("ar.create.imageRequired")} · {readyReferences.size}/{trackingReferences.length} {language === "vi" ? "ảnh đã xử lý" : "images ready"}</p>
                 <label className="flex cursor-pointer items-center gap-4 border border-dashed border-white/18 bg-[#09090d] p-5 transition hover:border-amber-100/45 hover:bg-white/[0.04]">
                   <ImageIcon className="size-5 shrink-0 text-amber-100/75" aria-hidden="true" />
                   <span className="min-w-0">
                     <span className="block font-serif text-2xl">{language === "vi" ? (trackingReferences.length ? "Thêm góc chụp" : "Chọn ảnh sản phẩm") : (trackingReferences.length ? "Add another view" : "Choose product images")}</span>
-                    <span className="mt-1 block text-xs text-white/50">{language === "vi" ? "1–6 ảnh cùng sản phẩm · ảnh đầu là ảnh chính" : "1–6 views of the same product · first image is the cover"}</span>
+                    <span className="mt-1 block text-xs text-white/50">{language === "vi" ? "Không giới hạn số ảnh cùng sản phẩm · ảnh đầu là ảnh chính" : "Unlimited views of the same product · first image is the cover"}</span>
                     {!adminLayout && (<span className="mt-1 block text-xs leading-5 text-white/40">{t("ar.create.imageHint")}</span>)}
                   </span>
                   <input type="file" multiple disabled={isSubmitting || converting} accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.png,.jpg,.jpeg,.webp,.heic,.heif" aria-label={t("ar.create.imageAria")} className="sr-only"
                     onChange={(event) => { selectTrackingImage(event.currentTarget.files); event.currentTarget.value = ""; }} />
                 </label>
-                ) : null}
                 {trackingReferences.map((reference, index) => {
                   const prepared = readyReferences.get(reference);
                   const failed = failedReferences.has(reference);

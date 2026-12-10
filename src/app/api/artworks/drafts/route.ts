@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 
 import {
   EVERIE_MAX_SPATIAL_LAYERS,
-  EVERIE_MAX_TRACKING_IMAGES,
   EVERIE_MAX_SPATIAL_MODELS,
   EVERIE_MAX_SPATIAL_VIDEOS,
   type ArtworkArAssetType,
@@ -93,10 +92,10 @@ export async function POST(request: Request) {
     }
 
     const rawTargets = body.additionalTargets ?? [];
-    if (!Array.isArray(rawTargets) || rawTargets.length >= EVERIE_MAX_TRACKING_IMAGES ||
+    if (!Array.isArray(rawTargets) ||
         (rawTargets.length > 0 && (body.trackingEngine !== "object" || body.hasForeground !== true ||
           !targetImageHash || !/^[a-f0-9]{64}$/.test(targetImageHash)))) {
-      return NextResponse.json({ error: "Choose at most six object tracking images." }, { status: 400 });
+      return NextResponse.json({ error: "Additional scan images require object tracking, foreground masks and a primary image hash." }, { status: 400 });
     }
     const additionalTargets: Array<{ imageHash: string }> = [];
     const hashes = new Set([targetImageHash]);

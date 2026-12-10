@@ -249,3 +249,18 @@ test("publish rejects an additional view matching a previously saved product, ev
   draft.arConfig.additionalTargets![0].imageHash = "c".repeat(64);
   await assert.rejects(new PublishArtwork(repository, storage).execute(second.artworkId, "owner"), /unique scan image/);
 });
+
+test("upload session and publish support more than six and more than sixty unique scan images", async () => {
+  const repository = createMockRepository();
+  const storage = createMockStorage();
+  const create = new CreateArtworkUploadSession(repository, storage, "test");
+  const hash = (i: number) => i.toString(16).padStart(64, "0");
+  const input = { ownerId:"owner",title:"Object",artistName:"Artist",description:"",targetImageExtension:"png" as const,targetAspectRatio:1,arMode:"spatial_layers" as const,spatialLayers:[],trackingEngine:"object" as const,hasForeground:true };
+  const additionalTargets = Array.from({ length: 100 }, (_, i) => ({ imageHash: hash(i + 2) }));
+  const session = await create.execute({...input,targetImageHash:hash(1),additionalTargets});
+  assert.equal(session.uploads.additionalTargets?.length, 100);
+  assert.match(session.uploads.additionalTargets?.at(-1)?.image.path ?? "", /references\/101\/target\.png$/);
+  assert.equal((await repository.listAll()).length, 1);
+  await new PublishArtwork(repository, storage).execute(session.artworkId, "owner");
+  await assert.rejects(create.execute({...input,targetImageHash:hash(102),additionalTargets:[{imageHash:hash(101)}]}), /unique scan image/);
+});
