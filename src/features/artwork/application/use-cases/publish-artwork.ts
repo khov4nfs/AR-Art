@@ -2,7 +2,8 @@ import type { ArtworkRepository } from "../ports/artwork-repository";
 import type { ArtworkStorage } from "../ports/artwork-storage";
 import type { PublishedArtwork } from "../../domain/artwork";
 
-export const EVERIE_MVP_MAX_PRODUCTS = 10;
+// Keep this default in sync with the domain cap (covered by regression tests).
+export const EVERIE_MVP_MAX_PRODUCTS = 100;
 
 export class PublishArtwork {
   constructor(
