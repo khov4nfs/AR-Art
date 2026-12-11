@@ -44,3 +44,12 @@ test("all 101 views remain selectable with the same product index", () => {
   assert.equal(refs.at(-1)?.targetImageUrl, "angle-99");
   assert.ok(refs.every(ref => ref.index === 0));
 });
+
+test("universal scanner includes 100 published products and their additional angles", () => {
+  const catalog = Array.from({length:100}, (_, i) => ({...item("product-"+i),additionalTargetImageUrls:["https://assets.test/angle-"+i]}));
+  const selected = selectScannerArtworks(catalog);
+  assert.equal(selected.length,100);
+  const refs = selectScannerReferences(selected);
+  assert.equal(refs.length,200);
+  assert.equal(refs.at(-1)?.index,99);
+});

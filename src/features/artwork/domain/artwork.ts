@@ -1,4 +1,4 @@
-export const EVERIE_MVP_MAX_PRODUCTS = 10;
+export const EVERIE_MVP_MAX_PRODUCTS = 100;
 export const EVERIE_MAX_SPATIAL_LAYERS = 12;
 export const EVERIE_MAX_SPATIAL_VIDEOS = 2;
 export const EVERIE_MAX_SPATIAL_MODELS = 1;

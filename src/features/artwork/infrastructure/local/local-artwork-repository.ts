@@ -1,7 +1,13 @@
 import type { ArtworkRepository } from "@/features/artwork/application/ports/artwork-repository";
-import type { Artwork, CreateArtworkDraftInput, UpdateArtworkInput } from "@/features/artwork/domain/artwork";
+import { EVERIE_MVP_MAX_PRODUCTS, type Artwork, type CreateArtworkDraftInput, type UpdateArtworkInput } from "@/features/artwork/domain/artwork";
 import { readArData, updateArData, type StoredArtwork } from "./ar-data";
 import { computeArMediaSha256 } from "./target-hash";
+
+function assertPublishCapacity(artworks: readonly Artwork[]) {
+  if (artworks.filter(artwork => artwork.status === "published").length >= EVERIE_MVP_MAX_PRODUCTS) {
+    throw new Error(`The current Everie MVP supports up to ${EVERIE_MVP_MAX_PRODUCTS} published products.`);
+  }
+}
 
 const duplicateMessage = "This target image is already used by another AR artwork. Each AR product requires a unique scan image.";
 
@@ -88,7 +94,10 @@ export class LocalArtworkRepository implements ArtworkRepository {
     return updateArData(async data => {
       const current = data.artworks.find(x => x.id === id && x.ownerId === ownerId);
       if (!current) return null;
-      if (input.status === "published" && current.status !== "published" && await duplicateInRegistry(current, data.artworks)) throw new Error(duplicateMessage);
+      if (input.status === "published" && current.status !== "published") {
+        assertPublishCapacity(data.artworks);
+        if (await duplicateInRegistry(current, data.artworks)) throw new Error(duplicateMessage);
+      }
       current.title = input.title.trim(); current.artistName = input.artistName.trim();
       current.description = input.description.trim();
       current.publishedAt = input.status === "published" ? (current.publishedAt ?? new Date().toISOString()) : null;
@@ -115,6 +124,7 @@ export class LocalArtworkRepository implements ArtworkRepository {
       const current = data.artworks.find(x => x.id === id);
       if (!current) throw new Error("Artwork draft not found.");
       if (current.status !== "published") {
+        assertPublishCapacity(data.artworks);
         if (await duplicateInRegistry(current, data.artworks)) throw new Error(duplicateMessage);
         current.status = "published"; current.publishedAt = new Date().toISOString();
       }

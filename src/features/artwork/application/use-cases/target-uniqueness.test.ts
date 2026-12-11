@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CreateArtworkUploadSession } from "./create-artwork-upload-session.ts";
-import { PublishArtwork } from "./publish-artwork.ts";
+import { PublishArtwork, EVERIE_MVP_MAX_PRODUCTS as publishLimit } from "./publish-artwork.ts";
+import { EVERIE_MVP_MAX_PRODUCTS } from "../../domain/artwork.ts";
 import type { ArtworkRepository } from "../ports/artwork-repository.ts";
 import type { ArtworkStorage } from "../ports/artwork-storage.ts";
 import type { Artwork, CreateArtworkDraftInput } from "../../domain/artwork.ts";
@@ -263,4 +264,25 @@ test("upload session and publish support more than six and more than sixty uniqu
   assert.equal((await repository.listAll()).length, 1);
   await new PublishArtwork(repository, storage).execute(session.artworkId, "owner");
   await assert.rejects(create.execute({...input,targetImageHash:hash(102),additionalTargets:[{imageHash:hash(101)}]}), /unique scan image/);
+});
+
+test("global product capacity allows the 100th publish, rejects the 101st and preserves drafts", async () => {
+  assert.equal(EVERIE_MVP_MAX_PRODUCTS, 100);
+  assert.equal(publishLimit, EVERIE_MVP_MAX_PRODUCTS);
+  const repository = createMockRepository();
+  const storage = createMockStorage();
+  const create = new CreateArtworkUploadSession(repository, storage, "test");
+  const publish = new PublishArtwork(repository, storage);
+  const input = { ownerId:"owner",title:"Object",artistName:"Artist",description:"",targetImageExtension:"png" as const,targetAspectRatio:1,arMode:"spatial_layers" as const,spatialLayers:[] };
+  const sessions = [];
+  for (let i=0; i<101; i++) sessions.push(await create.execute({...input, targetImageHash:(i+1).toString(16).padStart(64,"0")}));
+  for (const session of sessions.slice(0,100)) await publish.execute(session.artworkId,"owner");
+  assert.equal(await repository.countPublished(),100);
+  await assert.rejects(publish.execute(sessions[100].artworkId,"owner"), /up to 100 published products/);
+  assert.equal((await repository.findById(sessions[100].artworkId))?.status,"draft");
+  await publish.execute(sessions[0].artworkId,"owner");
+  assert.equal(await repository.countPublished(),100);
+  await repository.deleteForOwner(sessions[0].artworkId,"owner");
+  await publish.execute(sessions[100].artworkId,"owner");
+  assert.equal(await repository.countPublished(),100);
 });

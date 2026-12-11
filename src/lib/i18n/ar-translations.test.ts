@@ -248,7 +248,7 @@ test("publish workflow preserves stage and backend error in Vietnamese", () => {
   assert.match(translate("AR workflow [ar.create.workflowUploadPrep]: Authentication required.") ?? "", /SITE_URL/);
   assert.match(translate("AR workflow [ar.create.workflowArtwork]: MindAR compiler loading timed out.") ?? "", /MindAR compiler loading timed out/);
   assert.match(translate("AR workflow [ar.create.workflowUploading]: Upload failed. (HTTP 502; mp4)") ?? "", /HTTP 502/);
-  assert.match(translate("AR workflow [ar.create.workflowPublishing]: The current Everie MVP supports up to 10 published products.") ?? "", /giới hạn/);
+  assert.match(translate("AR workflow [ar.create.workflowPublishing]: The current Everie MVP supports up to 100 published products.") ?? "", /giới hạn/);
 });
 
 
